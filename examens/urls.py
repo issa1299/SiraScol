@@ -48,4 +48,5 @@ urlpatterns = [
     path('sessions/<int:pk>/modifier/', views.session_edit, name='session_edit'),
     path('sessions/<int:pk>/statut/', views.session_status, name='session_status'),
     path('export/', views.export_report, name='export'),
+    path('audit/', views.audit_log, name='audit_log'),
 ]

@@ -21,14 +21,14 @@ from django.utils import timezone
 from django.views.decorators.http import require_POST
 
 from academics.models import AcademicYear, ClassRoom
-from core.permissions import get_role, role_required
+from core.permissions import get_role, permission_required, role_required
 from core.year_context import get_selected_year
 from students.models import Enrollment, Student
 
 from .forms import CandidateForm, RecipientForm, RequiredDocumentForm, SessionForm
 from .models import (
-    Candidate, CandidateDocument, ExamResult, ExamSession, ListTransmission, Recipient,
-    RequiredDocument, ResultHistory, ResultImport, SubjectResult,
+    Candidate, CandidateDocument, ExamAuditLog, ExamResult, ExamSession, ListTransmission,
+    Recipient, RequiredDocument, ResultHistory, ResultImport, SubjectResult,
 )
 
 
@@ -64,6 +64,14 @@ def _base(request, section, **extra):
     }
     ctx.update(extra)
     return ctx
+
+
+def _audit(request, action, model_name='', object_id='', **details):
+    """Trace une action importante (journal d'audit du module)."""
+    ExamAuditLog.objects.create(
+        user=request.user if getattr(request.user, 'is_authenticated', False) else None,
+        action=action, model_name=model_name, object_id=str(object_id), details=details,
+    )
 
 
 def _exam_type(section):
@@ -137,7 +145,7 @@ def _missing_documents(qs):
     return result
 
 
-@role_required('directeur', 'secretaire', 'admin')
+@permission_required('examens.view')
 def exam_dashboard(request):
     year = get_selected_year(request)
     sessions = ExamSession.objects.filter(academic_year=year) if year else ExamSession.objects.all()
@@ -156,7 +164,7 @@ def exam_dashboard(request):
     ))
 
 
-@role_required('directeur', 'secretaire', 'admin')
+@permission_required('examens.view')
 def candidate_list(request, exam_type=None):
     """Liste des candidats DEF ou BAC (URL dédiée ou paramètre ``?type=``)."""
     url_name = request.resolver_match.url_name if request.resolver_match else ''
@@ -184,7 +192,7 @@ def candidate_list(request, exam_type=None):
     ))
 
 
-@role_required('directeur', 'secretaire', 'admin')
+@permission_required('examens.manage')
 def import_from_class(request):
     """Étape 1 : élèves de 9ᵉ (DEF) ou de Terminale (BAC) de l'année choisie."""
     section = request.GET.get('section', 'candidats_def')
@@ -217,7 +225,7 @@ def import_from_class(request):
     ))
 
 
-@role_required('directeur', 'secretaire', 'admin')
+@permission_required('examens.manage')
 @require_POST
 def import_confirm(request):
     """Étape 2 : inscrire les élèves cochés (transaction atomique)."""
@@ -243,11 +251,13 @@ def import_confirm(request):
                 },
             )
             created += int(was_created)
+    _audit(request, 'candidate.import', 'Candidate', object_id=session.pk,
+           created=created, session=session.kind)
     messages.success(request, f'{created} candidat(s) inscrit(s). Statut : À vérifier.')
     return redirect(_list_url(session.type))
 
 
-@role_required('directeur', 'secretaire', 'admin')
+@permission_required('examens.view')
 def inscriptions_home(request):
     """Page d'entrée des inscriptions : individuelle, groupée ou Excel."""
     year = get_selected_year(request)
@@ -259,7 +269,7 @@ def inscriptions_home(request):
     ))
 
 
-@role_required('directeur', 'secretaire', 'admin')
+@permission_required('examens.manage')
 def candidate_create(request):
     is_modal = request.GET.get('modal') == '1' or request.headers.get('X-Requested-With') == 'XMLHttpRequest'
     if request.method == 'POST':
@@ -273,6 +283,9 @@ def candidate_create(request):
                 messages.info(request, 'Cet élève est déjà candidat pour cette session.')
             else:
                 candidate.save()
+                _audit(request, 'candidate.create', 'Candidate', object_id=candidate.pk,
+                       registration_number=candidate.registration_number,
+                       kind=candidate.candidate_kind)
                 messages.success(request, f'Candidat {candidate.registration_number} enregistré.')
                 if is_modal:
                     return render(request, 'examens/candidate_done.html', {'candidate': candidate})
@@ -302,7 +315,7 @@ def candidate_create(request):
     ))
 
 
-@role_required('directeur', 'secretaire', 'admin')
+@permission_required('examens.manage')
 def candidate_edit(request, pk):
     candidate = get_object_or_404(Candidate, pk=pk)
     if request.method == 'POST':
@@ -320,17 +333,19 @@ def candidate_edit(request, pk):
     ))
 
 
-@role_required('directeur', 'secretaire', 'admin')
+@permission_required('examens.manage')
 @require_POST
 def candidate_delete(request, pk):
     candidate = get_object_or_404(Candidate, pk=pk)
     exam_type = candidate.session.type
+    _audit(request, 'candidate.delete', 'Candidate', object_id=pk,
+           registration_number=candidate.registration_number)
     candidate.delete()
     messages.success(request, 'Candidat retiré.')
     return redirect(_list_url(exam_type))
 
 
-@role_required('directeur', 'secretaire', 'admin')
+@permission_required('examens.view')
 def candidate_detail(request, pk):
     candidate = get_object_or_404(Candidate, pk=pk)
     requirements = RequiredDocument.objects.filter(
@@ -344,7 +359,7 @@ def candidate_detail(request, pk):
     ))
 
 
-@role_required('directeur', 'secretaire', 'admin')
+@permission_required('examens.view')
 def documents(request):
     """Suivi des pièces exigées, avec configuration par session."""
     year = get_selected_year(request)
@@ -378,7 +393,7 @@ def documents(request):
     ))
 
 
-@role_required('admin', 'directeur')
+@permission_required('examens.validate')
 def required_documents(request):
     """Configuration des pièces exigées pour une session."""
     sessions = ExamSession.objects.select_related('academic_year').order_by('-date')
@@ -402,7 +417,7 @@ def required_documents(request):
     ))
 
 
-@role_required('admin', 'directeur')
+@permission_required('examens.validate')
 @require_POST
 def required_document_delete(request, pk):
     get_object_or_404(RequiredDocument, pk=pk).delete()
@@ -410,7 +425,7 @@ def required_document_delete(request, pk):
     return redirect('examens:required_documents')
 
 
-@role_required('directeur', 'secretaire', 'admin')
+@permission_required('examens.manage')
 @require_POST
 def candidate_document_upload(request, pk, document_id):
     candidate = get_object_or_404(Candidate, pk=pk)
@@ -426,11 +441,13 @@ def candidate_document_upload(request, pk, document_id):
             'deposited_at': now, 'verified_by': None, 'verified_at': None,
         },
     )
+    _audit(request, 'document.upload', 'CandidateDocument', object_id=piece.pk,
+           candidate_id=candidate.pk, document=requirement.code)
     messages.success(request, f'Pièce « {requirement.name} » déposée.')
     return redirect('examens:candidate_detail', pk=pk)
 
 
-@role_required('admin', 'directeur')
+@permission_required('examens.validate')
 @require_POST
 def candidate_document_status(request, pk, doc_pk):
     piece = get_object_or_404(CandidateDocument, pk=doc_pk, candidate_id=pk)
@@ -441,11 +458,13 @@ def candidate_document_status(request, pk, doc_pk):
             piece.verified_by = request.user
             piece.verified_at = timezone.now()
         piece.save()
+        _audit(request, 'document.status', 'CandidateDocument', object_id=piece.pk,
+               status=status)
         messages.success(request, 'Statut de la pièce mis à jour.')
     return redirect('examens:candidate_detail', pk=pk)
 
 
-@role_required('directeur', 'secretaire', 'admin')
+@permission_required('examens.view')
 def lists_stats(request):
     qs, year = _filtered_candidates(request)
     total = qs.count()
@@ -506,7 +525,7 @@ def lists_stats(request):
     ))
 
 
-@role_required('directeur', 'secretaire', 'admin')
+@permission_required('examens.manage')
 def results(request):
     """Saisie et consultation des résultats DEF/BAC, avec traçabilité."""
     year = get_selected_year(request)
@@ -585,6 +604,7 @@ def results(request):
                 SubjectResult.objects.create(result=result, subject_name=name.strip(),
                                              score=value)
             saved += 1
+        _audit(request, 'result.manual', 'ExamResult', object_id=saved, count=saved)
         messages.success(request, f'{saved} résultat(s) enregistré(s).')
         return redirect('examens:results')
 
@@ -689,7 +709,7 @@ def _parse_result_file(uploaded, file_format):
     return rows
 
 
-@role_required('directeur', 'secretaire', 'admin')
+@permission_required('examens.manage')
 def result_import(request):
     """Aperçu d'un import de résultats avant application définitive."""
     year = get_selected_year(request)
@@ -770,7 +790,7 @@ def result_import(request):
     ))
 
 
-@role_required('admin', 'directeur')
+@permission_required('examens.results_import')
 @require_POST
 def result_import_apply(request, pk):
     """Applique les lignes cochées de l'aperçu, avec traçabilité."""
@@ -835,11 +855,28 @@ def result_import_apply(request, pk):
         upload.applied_at = timezone.now()
         upload.applied_by = request.user
         upload.save()
+    _audit(request, 'result.import', 'ResultImport', object_id=upload.pk,
+           applied=applied, source_ref=upload.source_ref)
     messages.success(request, f'{applied} résultat(s) importé(s) depuis la source officielle.')
     return redirect('examens:results')
 
 
-@role_required('directeur', 'secretaire', 'admin')
+@permission_required('examens.audit')
+def audit_log(request):
+    """Journal d'audit du module (accès directeur ou permission explicite)."""
+    logs = ExamAuditLog.objects.select_related('user').order_by('-created_at')
+    action = request.GET.get('action', '').strip()
+    if action:
+        logs = logs.filter(action__icontains=action)
+    actions = list(ExamAuditLog.objects.order_by('action').values_list(
+        'action', flat=True
+    ).distinct())
+    return render(request, 'examens/audit.html', _base(
+        request, 'dashboard', logs=logs[:300], actions=actions, action=action,
+    ))
+
+
+@permission_required('examens.view')
 def result_fiche_pdf(request, pk):
     """Fiche individuelle de résultat (consultation interne)."""
     from reportlab.lib.pagesizes import A4
@@ -897,7 +934,7 @@ def result_fiche_pdf(request, pk):
     return resp
 
 
-@role_required('directeur', 'secretaire', 'admin')
+@permission_required('examens.view')
 def sessions_home(request):
     """Liste des sessions, filtrée par année de travail."""
     year = get_selected_year(request)
@@ -917,7 +954,7 @@ def sessions_home(request):
     ))
 
 
-@role_required('directeur', 'secretaire', 'admin')
+@permission_required('examens.manage')
 def session_create(request):
     is_modal = request.GET.get('modal') == '1' or request.headers.get('X-Requested-With') == 'XMLHttpRequest'
     if request.method == 'POST':
@@ -925,7 +962,7 @@ def session_create(request):
         if form.is_valid():
             data = form.cleaned_data
             legacy = ('rattrapage' if 'rattrapage' in data['kind'].lower() else 'normal')
-            ExamSession.objects.update_or_create(
+            session, _ = ExamSession.objects.update_or_create(
                 type=data['type'], academic_year=data['academic_year'], kind=data['kind'],
                 defaults={
                     'date': data['start_date'] or date.today(),
@@ -934,6 +971,8 @@ def session_create(request):
                     'status': data['status'], 'session': legacy,
                 },
             )
+            _audit(request, 'session.create', 'ExamSession', object_id=session.pk,
+                   type=session.type, kind=session.kind, status=session.status)
             messages.success(request, 'Session d’examen enregistrée.')
             return redirect('examens:sessions')
         messages.error(request, 'Vérifiez les champs de la session.')
@@ -951,7 +990,7 @@ def session_create(request):
     ))
 
 
-@role_required('directeur', 'secretaire', 'admin')
+@permission_required('examens.manage')
 def session_edit(request, pk):
     session = get_object_or_404(ExamSession, pk=pk)
     if request.method == 'POST':
@@ -973,7 +1012,7 @@ def session_edit(request, pk):
     ))
 
 
-@role_required('admin', 'directeur')
+@permission_required('examens.validate')
 @require_POST
 def session_status(request, pk):
     """Ouvre ou clôture définitivement une session (directeur uniquement)."""
@@ -982,11 +1021,13 @@ def session_status(request, pk):
     if status in dict(ExamSession.STATUS_CHOICES):
         session.status = status
         session.save()
+        _audit(request, 'session.status', 'ExamSession', object_id=session.pk,
+               status=session.status)
         messages.success(request, f'Session passée en « {session.get_status_display()} ».')
     return redirect('examens:sessions')
 
 
-@role_required('directeur', 'secretaire', 'admin')
+@permission_required('examens.manage')
 def transmission_home(request):
     """Préparation, génération et historique des transmissions de listes."""
     year = get_selected_year(request)
@@ -1021,7 +1062,7 @@ def transmission_home(request):
                 pk=request.POST.get('recipient')
             ).first()
             transmitted_at = timezone.now() if request.POST.get('status') != 'preparation' else None
-            ListTransmission.objects.create(
+            transmission = ListTransmission.objects.create(
                 session=session or ExamSession.objects.first(),
                 exam_type=exam_type,
                 recipient=recipient,
@@ -1034,6 +1075,9 @@ def transmission_home(request):
                 pdf_file=request.FILES.get('pdf_file') or None,
                 created_by=request.user,
             )
+            _audit(request, 'transmission.create', 'ListTransmission',
+                   object_id=transmission.pk, recipient=transmission.recipient_name,
+                   status=transmission.status)
             messages.success(request, 'Transmission enregistrée dans l’historique.')
         else:
             messages.error(request, 'Seul le directeur peut enregistrer une transmission.')
@@ -1051,7 +1095,7 @@ def transmission_home(request):
     ))
 
 
-@role_required('admin', 'directeur')
+@permission_required('examens.validate')
 @require_POST
 def recipient_create(request):
     form = RecipientForm(request.POST)
@@ -1061,7 +1105,7 @@ def recipient_create(request):
     return redirect('examens:transmission')
 
 
-@role_required('admin', 'directeur')
+@permission_required('examens.validate')
 @require_POST
 def transmission_status(request, pk):
     transmission = get_object_or_404(ListTransmission, pk=pk)
@@ -1072,11 +1116,13 @@ def transmission_status(request, pk):
             timezone.now() if status != 'preparation' else transmission.transmitted_at
         )
         transmission.save()
+        _audit(request, 'transmission.status', 'ListTransmission',
+               object_id=transmission.pk, status=status)
         messages.success(request, 'Statut de transmission mis à jour.')
     return redirect('examens:transmission')
 
 
-@role_required('directeur', 'secretaire', 'admin')
+@permission_required('examens.manage')
 @require_POST
 def bulk_enroll(request):
     classroom_id = request.POST.get('classroom')
@@ -1106,7 +1152,7 @@ def bulk_enroll(request):
     return redirect(_list_url(session.type))
 
 
-@role_required('directeur', 'secretaire', 'admin')
+@permission_required('examens.manage')
 def excel_import(request):
     """Import groupé depuis un fichier Excel (matricule, nom, prénom, …)."""
     if request.method == 'POST':
@@ -1164,7 +1210,7 @@ def excel_import(request):
     ))
 
 
-@role_required('directeur', 'secretaire', 'admin')
+@permission_required('examens.view')
 def export_report(request):
     """Listes ciblées : général DEF/BAC, par classe, par série, incomplets, validés."""
     kind = request.GET.get('format', 'excel')
@@ -1239,7 +1285,7 @@ def export_report(request):
     return resp
 
 
-@role_required('directeur', 'secretaire', 'admin')
+@permission_required('examens.view')
 def candidate_fiche_pdf(request, pk):
     """Fiche individuelle de candidature (PDF A4, reportlab)."""
     from reportlab.lib.pagesizes import A4

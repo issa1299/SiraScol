@@ -62,6 +62,25 @@ class ExamSession(models.Model):
         super().save(*args, **kwargs)
 
 
+class ExamAuditLog(models.Model):
+    """Journal des actions importantes du module Examens nationaux."""
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL,
+                             null=True, blank=True)
+    action = models.CharField(max_length=80)
+    model_name = models.CharField(max_length=60, blank=True)
+    object_id = models.CharField(max_length=40, blank=True)
+    details = models.JSONField(default=dict)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name = 'Action journalisée'
+        verbose_name_plural = 'Journal d’audit'
+        ordering = ['-created_at']
+
+    def __str__(self):
+        return f'{self.action} — {self.user or "système"} ({self.created_at:%d/%m/%Y %H:%M})'
+
+
 class ExamResult(models.Model):
     """Résultat officiel d'un candidat (distinct du statut administratif)."""
     DECISION_CHOICES = [

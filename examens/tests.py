@@ -10,11 +10,13 @@ from django.test import Client, TestCase
 from django.urls import reverse
 
 from academics.models import AcademicYear, ClassRoom, Cycle, Level
+from core.models import UserPermission
+from core.permissions import can
 from students.models import Enrollment, Student
 
 from .models import (
-    Candidate, CandidateDocument, ExamResult, ExamSession, ListTransmission, Recipient,
-    RequiredDocument, ResultHistory, ResultImport, SubjectResult,
+    Candidate, CandidateDocument, ExamAuditLog, ExamResult, ExamSession, ListTransmission,
+    Recipient, RequiredDocument, ResultHistory, ResultImport, SubjectResult,
 )
 
 
@@ -488,6 +490,30 @@ class ExamensTests(TestCase):
         })
         self.assertEqual(response.status_code, 302)
         self.assertTrue(ResultImport.objects.filter(file_format='pdf').exists())
+
+    def test_phase7_permissions_and_audit(self):
+        teacher = User.objects.create_user(username='exam_teacher', password='x')
+        teacher.profile.role = 'enseignant'
+        teacher.profile.save()
+        client = Client()
+        client.force_login(teacher)
+        self.assertEqual(client.get(reverse('examens:dashboard')).status_code, 302)
+        self.assertFalse(can(teacher, 'examens.view'))
+
+        UserPermission.objects.create(user=teacher, permission='examens.view')
+        self.assertTrue(can(teacher, 'examens.view'))
+        self.assertEqual(client.get(reverse('examens:dashboard')).status_code, 200)
+        self.assertEqual(client.get(reverse('examens:audit_log')).status_code, 302)
+
+        # Une action importante est journalisée et visible par le directeur.
+        self.client.post(reverse('examens:session_status', args=[self.session_def.pk]),
+                         {'status': 'ouverte'})
+        self.assertTrue(ExamAuditLog.objects.filter(action='session.status').exists())
+        self.assertEqual(
+            self.client.get(reverse('examens:audit_log')).status_code, 200
+        )
+        html = self.client.get(reverse('examens:audit_log')).content.decode('utf8')
+        self.assertIn('session.status', html)
 
     def test_import_from_class_9_and_terminale(self):
         for section, expected in (('candidats_def', 'Neuf'), ('candidats_bac', 'Terminal')):

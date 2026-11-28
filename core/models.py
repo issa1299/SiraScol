@@ -1,3 +1,4 @@
+from django.contrib.auth.models import User
 from django.db import models
 
 
@@ -145,3 +146,26 @@ class Notification(models.Model):
 
     def __str__(self):
         return f'{self.title} — {self.user.username}'
+
+
+class UserPermission(models.Model):
+    """Permission individuelle accordée en plus du rôle (accès exceptionnel)."""
+    user = models.ForeignKey(User, on_delete=models.CASCADE,
+                             related_name='extra_permissions')
+    permission = models.CharField(max_length=80)
+    is_active = models.BooleanField(default=True)
+    granted_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True,
+                                   related_name='permissions_granted')
+    granted_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name = 'Permission individuelle'
+        verbose_name_plural = 'Permissions individuelles'
+        constraints = [
+            models.UniqueConstraint(fields=['user', 'permission'],
+                                    name='core_unique_user_permission'),
+        ]
+        ordering = ['user__username', 'permission']
+
+    def __str__(self):
+        return f'{self.user.username} — {self.permission}'

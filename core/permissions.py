@@ -135,6 +135,14 @@ PERMISSIONS = {
     'personnel.presences': ['directeur', 'secretaire'],
     'personnel.documents': ['directeur', 'secretaire'],
     'personnel.reports': ['directeur', 'secretaire'],
+
+    # Examens nationaux (DEF / BAC)
+    'examens.view': ['directeur', 'secretaire'],
+    'examens.manage': ['directeur', 'secretaire'],
+    'examens.validate': ['directeur'],
+    'examens.transmit': ['directeur'],
+    'examens.results_import': ['directeur'],
+    'examens.audit': ['directeur'],
 }
 
 
@@ -247,6 +255,17 @@ PERMISSION_GROUPS = [
             ('config.school', 'Configuration générale de l\'école'),
         ],
     },
+    {
+        'title': 'Examens nationaux',
+        'items': [
+            ('examens.view', 'Consulter le module Examens'),
+            ('examens.manage', 'Inscrire et gérer les dossiers'),
+            ('examens.validate', 'Valider dossiers, sessions et orientations'),
+            ('examens.transmit', 'Transmettre les listes'),
+            ('examens.results_import', 'Importer les résultats officiels'),
+            ('examens.audit', 'Consulter le journal d’audit'),
+        ],
+    },
 ]
 
 
@@ -283,6 +302,14 @@ def can(user, permission):
         return False
     if user.is_superuser:
         return True
+    # Permission individuelle explicite (accès exceptionnel à un autre rôle).
+    try:
+        from core.models import UserPermission
+        if UserPermission.objects.filter(user=user, permission=permission,
+                                         is_active=True).exists():
+            return True
+    except Exception:
+        pass
     role = get_role(user)
     if not role:
         return False

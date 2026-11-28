@@ -12,6 +12,7 @@
 <div class="flex flex-wrap gap-2 mb-5">
   <a href="{% url 'examens:candidate_create' %}" class="px-4 py-3 min-h-[44px] rounded-xl bg-blue-600 text-white text-xs font-semibold"><i class="fas fa-user-plus"></i> Inscrire un candidat</a>
   <a href="{% url 'examens:sessions' %}" class="px-4 py-3 min-h-[44px] rounded-xl bg-slate-700 text-white text-xs font-semibold"><i class="fas fa-calendar"></i> Gérer les sessions</a>
+  {% if user_role == 'directeur' %}<a href="{% url 'examens:audit_log' %}" class="px-4 py-3 min-h-[44px] rounded-xl bg-white border text-slate-700 text-xs font-semibold"><i class="fas fa-history"></i> Journal d'audit</a>{% endif %}
 </div>
 
 <div class="bg-white rounded-xl border overflow-hidden">
