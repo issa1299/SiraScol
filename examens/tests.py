@@ -11,7 +11,9 @@ from django.urls import reverse
 from academics.models import AcademicYear, ClassRoom, Cycle, Level
 from students.models import Enrollment, Student
 
-from .models import Candidate, CandidateDocument, ExamSession, RequiredDocument
+from .models import (
+    Candidate, CandidateDocument, ExamSession, ListTransmission, Recipient, RequiredDocument,
+)
 
 
 class ExamensTests(TestCase):
@@ -298,6 +300,61 @@ class ExamensTests(TestCase):
         self.assertIn('Numero officiel de place', text)
         self.assertIn('PLACE-42', text)
         self.assertIn('Photo', text)
+
+    def test_phase5_transmission_workflow(self):
+        recipient = Recipient.objects.create(
+            name='CAP Bamako', recipient_type='cap', contact='cap@bamako.ml'
+        )
+        Candidate.objects.create(
+            student=self.student9, session=self.session_def,
+            registration_status='valide',
+        )
+        response = self.client.get(reverse('examens:transmission'), {
+            'type': 'def', 'session': self.session_def.pk,
+        })
+        self.assertEqual(response.status_code, 200)
+        html = response.content.decode('utf8')
+        self.assertIn('CAP Bamako', html)
+        self.assertIn('Candidatures validées', html)
+        self.assertIn('report=valides', html)
+
+        response = self.client.post(reverse('examens:transmission'), {
+            'type': 'def', 'session': self.session_def.pk,
+            'recipient_name': '1', 'recipient': recipient.pk,
+            'status': 'transmise', 'notes': 'Liste transmise au CAP',
+        })
+        self.assertEqual(response.status_code, 302)
+        transmission = ListTransmission.objects.get()
+        self.assertEqual(transmission.recipient_name, 'CAP Bamako')
+        self.assertEqual(transmission.candidate_count, 1)
+        self.assertIsNotNone(transmission.transmitted_at)
+        self.assertEqual(transmission.created_by, self.user)
+
+        self.client.post(
+            reverse('examens:transmission_status', args=[transmission.pk]),
+            {'status': 'confirmee'},
+        )
+        transmission.refresh_from_db()
+        self.assertEqual(transmission.status, 'confirmee')
+
+    def test_phase5_secretary_cannot_transmit_and_recipient_create(self):
+        secretary = User.objects.create_user(username='exam_trans_sec', password='x')
+        secretary.profile.role = 'secretaire'
+        secretary.profile.save()
+        client = Client()
+        client.force_login(secretary)
+        response = client.post(reverse('examens:transmission'), {
+            'recipient_name': '1', 'status': 'transmise',
+        })
+        self.assertEqual(response.status_code, 302)
+        self.assertFalse(ListTransmission.objects.exists())
+
+        response = self.client.post(reverse('examens:recipient_create'), {
+            'name': 'Académie de Bamako', 'recipient_type': 'academie',
+            'contact': 'academie@bamako.ml', 'is_active': 'on',
+        })
+        self.assertEqual(response.status_code, 302)
+        self.assertTrue(Recipient.objects.filter(name='Académie de Bamako').exists())
 
     def test_import_from_class_9_and_terminale(self):
         for section, expected in (('candidats_def', 'Neuf'), ('candidats_bac', 'Terminal')):

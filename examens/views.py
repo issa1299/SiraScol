@@ -18,12 +18,14 @@ from django.utils import timezone
 from django.views.decorators.http import require_POST
 
 from academics.models import AcademicYear, ClassRoom
-from core.permissions import role_required
+from core.permissions import get_role, role_required
 from core.year_context import get_selected_year
 from students.models import Enrollment, Student
 
-from .forms import CandidateForm, RequiredDocumentForm, SessionForm
-from .models import Candidate, CandidateDocument, ExamSession, RequiredDocument
+from .forms import CandidateForm, RecipientForm, RequiredDocumentForm, SessionForm
+from .models import (
+    Candidate, CandidateDocument, ExamSession, ListTransmission, Recipient, RequiredDocument,
+)
 
 
 def _list_url(exam_type):
@@ -608,8 +610,92 @@ def session_status(request, pk):
 
 @role_required('directeur', 'secretaire', 'admin')
 def transmission_home(request):
-    """Onglet Transmission des listes (implémenté en phase 5)."""
-    return render(request, 'examens/transmission.html', _base(request, 'transmission'))
+    """Préparation, génération et historique des transmissions de listes."""
+    year = get_selected_year(request)
+    sessions = ExamSession.objects.select_related('academic_year')
+    if year:
+        sessions = sessions.filter(academic_year=year)
+    params = request.POST if request.method == 'POST' else request.GET
+    exam_type = params.get('type', 'def')
+    session_id = params.get('session', '')
+    session = sessions.filter(pk=session_id).first() if session_id else sessions.first()
+
+    candidates = Candidate.objects.filter(
+        registration_status='valide', session__type=exam_type
+    ).select_related('student', 'session', 'classroom')
+    if year:
+        candidates = candidates.filter(session__academic_year=year)
+    if session:
+        candidates = candidates.filter(session=session)
+    candidates = list(candidates)
+    candidates.sort(key=lambda c: (
+        c.series or '', c.student.last_name if c.student_id else c.external_last_name,
+        c.student.first_name if c.student_id else c.external_first_name,
+    ) if exam_type == 'bac' else (
+        c.student.last_name if c.student_id else c.external_last_name,
+        c.student.first_name if c.student_id else c.external_first_name,
+    ))
+
+    recipient_form = RecipientForm()
+    if request.method == 'POST' and 'recipient_name' in request.POST:
+        if request.user.is_superuser or get_role(request.user) == 'directeur':
+            recipient = Recipient.objects.filter(
+                pk=request.POST.get('recipient')
+            ).first()
+            transmitted_at = timezone.now() if request.POST.get('status') != 'preparation' else None
+            ListTransmission.objects.create(
+                session=session or ExamSession.objects.first(),
+                exam_type=exam_type,
+                recipient=recipient,
+                recipient_name=(recipient.name if recipient
+                                else request.POST.get('recipient_name') or '—'),
+                status=request.POST.get('status', 'preparation'),
+                candidate_count=len(candidates),
+                transmitted_at=transmitted_at,
+                notes=request.POST.get('notes', ''),
+                pdf_file=request.FILES.get('pdf_file') or None,
+                created_by=request.user,
+            )
+            messages.success(request, 'Transmission enregistrée dans l’historique.')
+        else:
+            messages.error(request, 'Seul le directeur peut enregistrer une transmission.')
+        return redirect('examens:transmission')
+
+    transmissions = ListTransmission.objects.select_related(
+        'session', 'recipient', 'created_by'
+    )
+    return render(request, 'examens/transmission.html', _base(
+        request, 'transmission', sessions=sessions, session=session,
+        exam_type=exam_type, candidates=candidates, transmissions=transmissions,
+        recipients=Recipient.objects.filter(is_active=True),
+        recipient_form=recipient_form,
+        statuses=ListTransmission.STATUS_CHOICES,
+    ))
+
+
+@role_required('admin', 'directeur')
+@require_POST
+def recipient_create(request):
+    form = RecipientForm(request.POST)
+    if form.is_valid():
+        form.save()
+        messages.success(request, 'Destinataire ajouté.')
+    return redirect('examens:transmission')
+
+
+@role_required('admin', 'directeur')
+@require_POST
+def transmission_status(request, pk):
+    transmission = get_object_or_404(ListTransmission, pk=pk)
+    status = request.POST.get('status')
+    if status in dict(ListTransmission.STATUS_CHOICES):
+        transmission.status = status
+        transmission.transmitted_at = (
+            timezone.now() if status != 'preparation' else transmission.transmitted_at
+        )
+        transmission.save()
+        messages.success(request, 'Statut de transmission mis à jour.')
+    return redirect('examens:transmission')
 
 
 @role_required('directeur', 'secretaire', 'admin')

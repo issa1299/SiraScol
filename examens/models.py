@@ -62,6 +62,60 @@ class ExamSession(models.Model):
         super().save(*args, **kwargs)
 
 
+class Recipient(models.Model):
+    """Destinataire configurable des listes (CAP, académie, autre service)."""
+    TYPE_CHOICES = [
+        ('cap', 'CAP — Centre d’animation pédagogique'),
+        ('academie', 'Académie d’enseignement'),
+        ('autre', 'Autre service compétent'),
+    ]
+    name = models.CharField(max_length=200, verbose_name='Nom du destinataire')
+    recipient_type = models.CharField(max_length=12, choices=TYPE_CHOICES, default='cap')
+    contact = models.CharField(max_length=200, blank=True, verbose_name='Contact')
+    is_active = models.BooleanField(default=True)
+
+    class Meta:
+        verbose_name = 'Destinataire de listes'
+        verbose_name_plural = 'Destinataires de listes'
+        ordering = ['name']
+
+    def __str__(self):
+        return f'{self.name} ({self.get_recipient_type_display()})'
+
+
+class ListTransmission(models.Model):
+    """Historique des transmissions de listes aux autorités."""
+    STATUS_CHOICES = [
+        ('preparation', 'En préparation'),
+        ('transmise', 'Transmise'),
+        ('confirmee', 'Confirmée'),
+    ]
+    session = models.ForeignKey(ExamSession, on_delete=models.PROTECT,
+                                related_name='transmissions')
+    exam_type = models.CharField(max_length=5, choices=ExamSession.TYPE_CHOICES)
+    recipient = models.ForeignKey(Recipient, on_delete=models.SET_NULL,
+                                  null=True, blank=True, related_name='transmissions')
+    recipient_name = models.CharField(max_length=200, verbose_name='Destinataire (figé)')
+    status = models.CharField(max_length=12, choices=STATUS_CHOICES, default='preparation')
+    candidate_count = models.PositiveIntegerField(default=0)
+    transmitted_at = models.DateTimeField(null=True, blank=True,
+                                          verbose_name='Date de transmission')
+    pdf_file = models.FileField(upload_to='examens/transmissions/', blank=True, null=True)
+    notes = models.TextField(blank=True)
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL,
+                                   null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name = 'Transmission de liste'
+        verbose_name_plural = 'Transmissions de listes'
+        ordering = ['-created_at']
+
+    def __str__(self):
+        return (f'{self.get_exam_type_display()} — {self.recipient_name} '
+                f'({self.get_status_display()})')
+
+
 class RequiredDocument(models.Model):
     """Pièce exigée pour une session donnée (modalités officielles)."""
     session = models.ForeignKey(ExamSession, on_delete=models.CASCADE,

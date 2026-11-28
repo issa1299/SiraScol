@@ -1,16 +1,114 @@
 {% extends "examens/base_examens.html" %}
 {% block exam_title %}Transmission des listes{% endblock %}
 {% block exam_content %}
-<div class="bg-white rounded-xl border p-6">
-  <div class="w-12 h-12 rounded-xl bg-violet-50 text-violet-600 flex items-center justify-center text-xl mb-3">
-    <i class="fas fa-paper-plane"></i>
+<div class="mb-4">
+  <h1 class="text-lg font-bold text-slate-800">Transmission des listes aux autorités</h1>
+  <p class="text-xs text-slate-500">Préparer, générer et enregistrer les listes transmises (CAP, académie ou autre service).</p>
+</div>
+
+<form method="get" class="bg-white rounded-xl border p-3 mb-4 flex flex-wrap gap-2 items-end">
+  <select name="type" class="form-input sm:w-48">
+    <option value="def" {% if exam_type == 'def' %}selected{% endif %}>DEF</option>
+    <option value="bac" {% if exam_type == 'bac' %}selected{% endif %}>BAC</option>
+  </select>
+  <select name="session" class="form-input sm:w-72">
+    {% for s in sessions %}<option value="{{ s.pk }}" {% if session and session.pk == s.pk %}selected{% endif %}>{{ s.get_type_display }} — {{ s.academic_year.name }} · {{ s.kind }}</option>{% endfor %}
+  </select>
+  <button class="bg-slate-800 text-white px-4 py-2.5 min-h-[44px] rounded-xl text-xs font-semibold">Afficher</button>
+</form>
+
+<div class="grid grid-cols-1 lg:grid-cols-3 gap-4 mb-5">
+  <div class="lg:col-span-2 bg-white rounded-xl border overflow-hidden">
+    <div class="px-4 py-3 border-b flex items-center justify-between">
+      <p class="text-sm font-bold text-slate-800">Candidatures validées — {{ candidates|length }} candidat(s)</p>
+      {% if session %}
+      <div class="flex gap-1">
+        <a href="{% url 'examens:export' %}?report=valides&amp;format=pdf&amp;type={{ exam_type }}&amp;session={{ session.pk }}"
+           class="px-3 py-2 rounded-xl bg-rose-50 text-rose-700 text-xs font-semibold"><i class="fas fa-file-pdf"></i> PDF</a>
+        <a href="{% url 'examens:export' %}?report=valides&amp;format=excel&amp;type={{ exam_type }}&amp;session={{ session.pk }}"
+           class="px-3 py-2 rounded-xl bg-emerald-50 text-emerald-700 text-xs font-semibold"><i class="fas fa-file-excel"></i> Excel</a>
+      </div>
+      {% endif %}
+    </div>
+    <table class="w-full text-sm">
+      <thead><tr class="bg-slate-50 text-[10px] uppercase text-slate-500">
+        <th class="px-4 py-2 text-left">N° candidat</th><th class="px-4 py-2 text-left">N° officiel</th>
+        <th class="px-4 py-2 text-left">Candidat</th><th class="px-4 py-2">Série</th>
+      </tr></thead>
+      <tbody class="divide-y">
+        {% for c in candidates %}<tr>
+          <td class="px-4 py-2 font-mono text-xs text-blue-700">{{ c.registration_number }}</td>
+          <td class="px-4 py-2 font-mono text-xs">{{ c.official_number|default:"—" }}</td>
+          <td class="px-4 py-2">{% if c.student %}{{ c.student.last_name }} {{ c.student.first_name }}{% else %}{{ c.external_last_name }} {{ c.external_first_name }}{% endif %}</td>
+          <td class="px-4 py-2 text-center text-xs">{{ c.get_series_display|default:"—" }}</td>
+        </tr>{% empty %}<tr><td colspan="4" class="py-10 text-center text-slate-400">Aucune candidature validée pour cette session.</td></tr>{% endfor %}
+      </tbody>
+    </table>
   </div>
-  <p class="text-sm font-bold text-slate-800">Transmission des listes aux autorités</p>
-  <p class="text-xs text-slate-500 mt-2 max-w-2xl">
-    Cet onglet est réservé à la préparation et à l'historique des transmissions
-    (DEF/BAC, session, candidats validés, listes PDF/Excel, destinataire, date et statut).
-    Il sera opérationnel à l'étape 5 du projet.
-  </p>
-  <p class="text-[11px] text-slate-400 mt-3">Les listes peuvent déjà être générées depuis « Listes et statistiques ».</p>
+
+  <div class="bg-white rounded-xl border p-5">
+    <p class="text-sm font-bold text-slate-800 mb-3"><i class="fas fa-paper-plane text-violet-600"></i> Enregistrer la transmission</p>
+    {% if user_role == 'directeur' %}
+    <form method="post" enctype="multipart/form-data" class="space-y-3">
+      {% csrf_token %}
+      <input type="hidden" name="recipient_name" value="1">
+      <div><label class="block text-xs text-slate-500 mb-1">Destinataire</label>
+        <select name="recipient" class="form-input" required><option value="">— Choisir —</option>
+          {% for r in recipients %}<option value="{{ r.pk }}">{{ r.name }}</option>{% endfor %}</select></div>
+      <div><label class="block text-xs text-slate-500 mb-1">Statut</label>
+        <select name="status" class="form-input">{% for v, l in statuses %}<option value="{{ v }}">{{ l }}</option>{% endfor %}</select></div>
+      <div><label class="block text-xs text-slate-500 mb-1">PDF transmis (optionnel)</label><input type="file" name="pdf_file" class="form-input"></div>
+      <div><label class="block text-xs text-slate-500 mb-1">Observation</label><textarea name="notes" rows="2" class="form-input"></textarea></div>
+      <button class="bg-violet-600 text-white px-5 py-3 min-h-[44px] rounded-xl text-xs font-semibold">Enregistrer</button>
+    </form>
+    {% else %}
+    <p class="text-xs text-amber-700 bg-amber-50 rounded-xl p-3">Le directeur enregistre la transmission.</p>
+    {% endif %}
+
+    {% if user_role == 'directeur' %}
+    <hr class="my-4">
+    <p class="text-xs font-bold text-slate-700 mb-2">Ajouter un destinataire</p>
+    <form method="post" action="{% url 'examens:recipient_create' %}" class="space-y-2">
+      {% csrf_token %}
+      {{ recipient_form.name }}
+      {{ recipient_form.recipient_type }}
+      {{ recipient_form.contact }}
+      <button class="bg-blue-600 text-white px-4 py-2.5 rounded-xl text-xs font-semibold">Ajouter</button>
+    </form>
+    {% endif %}
+  </div>
+</div>
+
+<div class="bg-white rounded-xl border overflow-hidden">
+  <div class="px-4 py-3 border-b"><p class="text-sm font-bold text-slate-800">Historique des transmissions</p></div>
+  <div class="overflow-x-auto">
+    <table class="w-full text-sm min-w-[760px]">
+      <thead><tr class="bg-slate-50 text-[10px] uppercase text-slate-500">
+        <th class="px-4 py-2 text-left">Examen</th><th class="px-4 py-2 text-left">Session</th>
+        <th class="px-4 py-2 text-left">Destinataire</th><th class="px-4 py-2">Candidats</th>
+        <th class="px-4 py-2">Date</th><th class="px-4 py-2">Statut</th><th class="px-4 py-2 text-right">Action</th>
+      </tr></thead>
+      <tbody class="divide-y">
+        {% for t in transmissions %}<tr>
+          <td class="px-4 py-3">{{ t.get_exam_type_display }}</td>
+          <td class="px-4 py-3 text-xs">{{ t.session.academic_year.name }} · {{ t.session.kind }}</td>
+          <td class="px-4 py-3 text-xs">{{ t.recipient_name }}</td>
+          <td class="px-4 py-3 text-center">{{ t.candidate_count }}</td>
+          <td class="px-4 py-3 text-center text-xs">{{ t.transmitted_at|date:"d/m/Y H:i"|default:"—" }}</td>
+          <td class="px-4 py-3 text-center text-xs">{{ t.get_status_display }}</td>
+          <td class="px-4 py-3 text-right">
+            {% if user_role == 'directeur' %}
+            <form method="post" action="{% url 'examens:transmission_status' t.pk %}">
+              {% csrf_token %}
+              <select name="status" onchange="this.form.submit()" class="text-[11px] border rounded-lg px-1 py-1">
+                {% for v, l in statuses %}<option value="{{ v }}" {% if t.status == v %}selected{% endif %}>{{ l }}</option>{% endfor %}
+              </select>
+            </form>
+            {% endif %}
+          </td>
+        </tr>{% empty %}<tr><td colspan="7" class="py-10 text-center text-slate-400">Aucune transmission enregistrée.</td></tr>{% endfor %}
+      </tbody>
+    </table>
+  </div>
 </div>
 {% endblock %}

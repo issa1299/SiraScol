@@ -8,7 +8,7 @@ from core.permissions import get_role
 from core.widgets import SmartDateInput
 from students.models import Student
 
-from .models import Candidate, ExamSession, RequiredDocument
+from .models import Candidate, ExamSession, Recipient, RequiredDocument
 
 
 class SessionForm(forms.ModelForm):
@@ -57,6 +57,17 @@ class RequiredDocumentForm(forms.ModelForm):
             'name': forms.TextInput(attrs={'placeholder': 'Nom de la pièce'}),
             'help_text': forms.Textarea(attrs={'rows': 2}),
         }
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        for field in self.fields.values():
+            field.widget.attrs['class'] = 'form-input'
+
+
+class RecipientForm(forms.ModelForm):
+    class Meta:
+        model = Recipient
+        fields = ['name', 'recipient_type', 'contact', 'is_active']
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)

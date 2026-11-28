@@ -18,6 +18,10 @@ urlpatterns = [
     path('resultats/', views.results, name='results'),
     path('sessions/', views.sessions_home, name='sessions'),
     path('transmission/', views.transmission_home, name='transmission'),
+    path('transmission/destinataires/ajouter/', views.recipient_create,
+         name='recipient_create'),
+    path('transmission/<int:pk>/statut/', views.transmission_status,
+         name='transmission_status'),
 
     # Inscriptions
     path('candidats/', views.candidate_list, name='candidate_list'),
