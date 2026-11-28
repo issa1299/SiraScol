@@ -5,9 +5,11 @@ Espace distinct des inscriptions scolaires : candidats internes (élèves) ou
 externes, dossiers et pièces, import depuis les classes de 9ᵉ / Terminale,
 listes, statistiques, résultats et impressions.
 """
+import csv
+import re
 from datetime import date
 from decimal import Decimal, InvalidOperation
-from io import BytesIO
+from io import BytesIO, StringIO
 
 from django.contrib import messages
 from django.db import transaction
@@ -26,7 +28,7 @@ from students.models import Enrollment, Student
 from .forms import CandidateForm, RecipientForm, RequiredDocumentForm, SessionForm
 from .models import (
     Candidate, CandidateDocument, ExamResult, ExamSession, ListTransmission, Recipient,
-    RequiredDocument, ResultHistory, SubjectResult,
+    RequiredDocument, ResultHistory, ResultImport, SubjectResult,
 )
 
 
@@ -632,6 +634,209 @@ def results(request):
         sessions=(ExamSession.objects.filter(academic_year=year) if year
                   else ExamSession.objects.all()),
     ))
+
+
+def _parse_result_file(uploaded, file_format):
+    """Convertit un fichier Excel/CSV/PDF en lignes::
+
+    {'official_number', 'decision', 'average', 'mention', 'subjects'}
+    """
+    rows = []
+    if file_format in ('xlsx', 'xls'):
+        from openpyxl import load_workbook
+        wb = load_workbook(uploaded, read_only=True, data_only=True)
+        source = list(wb.active.iter_rows(values_only=True))[1:]
+        raw_rows = [[str(v).strip() if v is not None else '' for v in row]
+                    for row in source]
+    elif file_format == 'csv':
+        data = uploaded.read().decode('utf-8-sig', errors='replace')
+        delimiter = ';' if data.count(';') >= data.count(',') else ','
+        reader = csv.reader(StringIO(data), delimiter=delimiter)
+        raw_rows = list(reader)[1:]
+    else:  # pdf
+        from pypdf import PdfReader
+        reader = PdfReader(uploaded)
+        text = '\n'.join(page.extract_text() or '' for page in reader.pages)
+        raw_rows = []
+        for line in text.splitlines():
+            match = re.search(r'\b([A-Z0-9][A-Z0-9-]{2,})\b', line.upper())
+            if not match or not any(char.isdigit() for char in match.group(1)):
+                continue
+            lowered = line.lower()
+            decision = ('admis' if 'admis' in lowered else
+                        'eche' if ('échec' in lowered or 'eche' in lowered
+                                   or 'échou' in lowered) else
+                        'absent' if 'absent' in lowered else 'en_attente')
+            raw_rows.append([match.group(1), decision, '', '', ''])
+
+    for row in raw_rows:
+        cells = (row + [''] * 5)[:5]
+        number, decision, average, mention, subjects = cells
+        if not any(str(v).strip() for v in cells):
+            continue
+        lowered = str(decision).lower()
+        decision = ('admis' if 'admis' in lowered else
+                    'eche' if ('échec' in lowered or 'eche' in lowered
+                               or 'échou' in lowered) else
+                    'absent' if 'absent' in lowered else 'en_attente')
+        rows.append({
+            'official_number': str(number).strip(),
+            'decision': decision,
+            'average': str(average).strip(),
+            'mention': str(mention).strip(),
+            'subjects': str(subjects).strip(),
+        })
+    return rows
+
+
+@role_required('directeur', 'secretaire', 'admin')
+def result_import(request):
+    """Aperçu d'un import de résultats avant application définitive."""
+    year = get_selected_year(request)
+    sessions = ExamSession.objects.select_related('academic_year')
+    if year:
+        sessions = sessions.filter(academic_year=year)
+    if request.method == 'POST':
+        uploaded = request.FILES.get('file')
+        session = sessions.filter(pk=request.POST.get('session')).first()
+        file_format = request.POST.get('file_format', 'xlsx')
+        if not uploaded or not session:
+            messages.error(request, 'Fichier et session obligatoires.')
+            return redirect('examens:result_import')
+        try:
+            rows = _parse_result_file(uploaded, file_format)
+        except Exception as exc:
+            messages.error(request, f'Lecture impossible : {exc}')
+            return redirect('examens:result_import')
+
+        candidates = {
+            c.official_number.strip(): c for c in Candidate.objects.filter(
+                session=session
+            ).exclude(official_number='')
+        }
+        matricules = {}
+        for candidate in Candidate.objects.filter(session=session):
+            if candidate.candidate_matricule:
+                matricules[candidate.candidate_matricule.strip()] = candidate
+
+        preview = []
+        seen = set()
+        for row in rows:
+            number = row['official_number']
+            candidate = candidates.get(number)
+            if not candidate:
+                candidate = matricules.get(number)
+            issues = []
+            if not number:
+                issues.append('numéro officiel manquant')
+            elif number in seen:
+                issues.append('doublon dans le fichier')
+            if not candidate:
+                issues.append('candidat introuvable')
+            existing = ExamResult.objects.filter(candidate=candidate).first() if candidate else None
+            if existing and existing.is_definitive:
+                issues.append('résultat définitif existant — à modifier explicitement')
+            preview.append({
+                'official_number': number,
+                'candidate_id': candidate.pk if candidate else None,
+                'name': candidate.candidate_name if candidate else '—',
+                'decision': row['decision'],
+                'average': row['average'],
+                'mention': row['mention'],
+                'subjects': row['subjects'],
+                'existing': (existing.get_decision_display() + ' / '
+                             + str(existing.average or '—')) if existing else '—',
+                'issues': issues,
+            })
+            seen.add(number)
+        summary = {
+            'rows': len(preview),
+            'ok': sum(1 for item in preview if not item['issues']),
+            'errors': sum(1 for item in preview if item['issues']),
+        }
+        upload = ResultImport.objects.create(
+            session=session, file=uploaded, file_format=file_format,
+            source_ref=request.POST.get('source_ref', ''),
+            preview=preview, summary=summary, created_by=request.user,
+        )
+        messages.success(request, 'Aperçu généré : vérifiez les lignes avant confirmation.')
+        return redirect(reverse('examens:result_import') + f'?apercu={upload.pk}')
+
+    import_id = request.GET.get('apercu')
+    current = ResultImport.objects.filter(pk=import_id).first() if import_id else None
+    imports = ResultImport.objects.select_related('session', 'applied_by')
+    return render(request, 'examens/result_import.html', _base(
+        request, 'resultats', sessions=sessions, current=current, imports=imports,
+    ))
+
+
+@role_required('admin', 'directeur')
+@require_POST
+def result_import_apply(request, pk):
+    """Applique les lignes cochées de l'aperçu, avec traçabilité."""
+    upload = get_object_or_404(ResultImport, pk=pk, status='apercu')
+    applied = 0
+    with transaction.atomic():
+        for index, item in enumerate(upload.preview):
+            if request.POST.get(f'apply_{index}') != 'on':
+                continue
+            if not item.get('candidate_id') or 'candidat introuvable' in item.get('issues', []):
+                continue
+            candidate = get_object_or_404(Candidate, pk=item['candidate_id'])
+            previous = ExamResult.objects.filter(candidate=candidate).first()
+            changes = {}
+            if previous:
+                for field, value in (
+                    ('decision', item['decision']),
+                    ('average', item['average']),
+                    ('mention', item['mention']),
+                ):
+                    old = getattr(previous, field)
+                    if str(old or '') != str(value or ''):
+                        changes[field] = {'from': str(old or ''), 'to': str(value or '')}
+            average = None
+            if item['average']:
+                try:
+                    average = Decimal(str(item['average']).replace(',', '.'))
+                except InvalidOperation:
+                    pass
+            result, _ = ExamResult.objects.update_or_create(
+                candidate=candidate,
+                defaults={
+                    'decision': item['decision'], 'average': average,
+                    'mention': item['mention'], 'source': 'import_officiel',
+                    'source_ref': upload.source_ref, 'recorded_by': request.user,
+                },
+            )
+            ResultHistory.objects.create(
+                result=result,
+                changes=changes or {'action': 'import officiel'},
+                changed_by=request.user,
+            )
+            candidate.status = {
+                'en_attente': 'inscrit', 'admis': 'admis', 'eche': 'eche',
+                'absent': 'absent', 'autre': 'inscrit',
+            }.get(item['decision'], 'inscrit')
+            candidate.save(update_fields=['status'])
+            if item['subjects']:
+                result.subjects.all().delete()
+                for part in item['subjects'].split(';'):
+                    name, _, score = part.partition(':')
+                    if not name.strip() or not score.strip():
+                        continue
+                    try:
+                        value = Decimal(score.strip().replace(',', '.'))
+                    except InvalidOperation:
+                        continue
+                    SubjectResult.objects.create(result=result, subject_name=name.strip(),
+                                                 score=value)
+            applied += 1
+        upload.status = 'applique'
+        upload.applied_at = timezone.now()
+        upload.applied_by = request.user
+        upload.save()
+    messages.success(request, f'{applied} résultat(s) importé(s) depuis la source officielle.')
+    return redirect('examens:results')
 
 
 @role_required('directeur', 'secretaire', 'admin')

@@ -1,0 +1,92 @@
+{% extends "examens/base_examens.html" %}
+{% block exam_title %}Importer des résultats{% endblock %}
+{% block exam_content %}
+<div class="mb-4">
+  <a href="{% url 'examens:results' %}" class="text-sm text-slate-500"><i class="fas fa-arrow-left"></i> Résultats</a>
+  <h1 class="text-xl font-bold text-slate-800 mt-1">Importer des résultats officiels</h1>
+  <p class="text-xs text-slate-500">Excel, CSV ou PDF. Un aperçu est toujours affiché avant application ; aucun résultat n'est écrasé sans votre confirmation explicite.</p>
+</div>
+
+<div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
+  <div class="bg-white rounded-xl border p-5">
+    <p class="text-sm font-bold text-slate-800 mb-3"><i class="fas fa-file-upload text-blue-600"></i> Nouvel import</p>
+    <form method="post" enctype="multipart/form-data" class="space-y-3">
+      {% csrf_token %}
+      <div><label class="block text-xs text-slate-500 mb-1">Session *</label>
+        <select name="session" class="form-input" required><option value="">— Choisir —</option>
+          {% for s in sessions %}<option value="{{ s.pk }}">{{ s.get_type_display }} — {{ s.academic_year.name }} · {{ s.kind }}</option>{% endfor %}</select></div>
+      <div><label class="block text-xs text-slate-500 mb-1">Format *</label>
+        <select name="file_format" class="form-input">
+          <option value="xlsx">Excel (.xlsx)</option><option value="xls">Excel (.xls)</option>
+          <option value="csv">CSV</option><option value="pdf">PDF</option></select></div>
+      <div><label class="block text-xs text-slate-500 mb-1">Fichier *</label><input type="file" name="file" class="form-input" required></div>
+      <div><label class="block text-xs text-slate-500 mb-1">Référence de la source officielle</label><input name="source_ref" class="form-input" placeholder="ex. arrêté / liste académie"></div>
+      <button class="bg-blue-600 text-white px-5 py-3 min-h-[44px] rounded-xl text-xs font-semibold">Analyser le fichier</button>
+    </form>
+    <p class="text-[10px] text-slate-400 mt-3">Colonnes attendues (Excel/CSV) : numéro officiel, décision, moyenne, mention, matières.</p>
+  </div>
+
+  <div class="lg:col-span-2 bg-white rounded-xl border overflow-hidden">
+    <div class="px-4 py-3 border-b">
+      <p class="text-sm font-bold text-slate-800">Aperçu{% if current %} — {{ current.get_file_format_display }} · {{ current.session }}{% endif %}</p>
+      {% if current %}<p class="text-[11px] text-slate-500">{{ current.summary.rows }} ligne(s) · {{ current.summary.ok }} valide(s) · {{ current.summary.errors }} à vérifier</p>{% endif %}
+    </div>
+    {% if current %}
+    <form method="post" action="{% url 'examens:result_import_apply' current.pk %}">
+      {% csrf_token %}
+      <div class="overflow-x-auto">
+        <table class="w-full text-sm min-w-[720px]">
+          <thead><tr class="bg-slate-50 text-[10px] uppercase text-slate-500">
+            <th class="px-3 py-2">Appliquer</th><th class="px-3 py-2 text-left">N° officiel</th>
+            <th class="px-3 py-2 text-left">Candidat</th><th class="px-3 py-2">Décision</th>
+            <th class="px-3 py-2">Moyenne</th><th class="px-3 py-2 text-left">Mention</th>
+            <th class="px-3 py-2 text-left">Existant</th><th class="px-3 py-2 text-left">Vérification</th>
+          </tr></thead>
+          <tbody class="divide-y">
+            {% for item in current.preview %}<tr>
+              <td class="px-3 py-2 text-center"><input type="checkbox" name="apply_{{ forloop.counter0 }}" class="w-4 h-4" {% if not item.issues %}checked{% endif %}></td>
+              <td class="px-3 py-2 font-mono text-xs">{{ item.official_number|default:"—" }}</td>
+              <td class="px-3 py-2 text-xs">{{ item.name }}</td>
+              <td class="px-3 py-2 text-center text-xs">{{ item.decision }}</td>
+              <td class="px-3 py-2 text-center text-xs">{{ item.average|default:"—" }}</td>
+              <td class="px-3 py-2 text-xs">{{ item.mention|default:"—" }}</td>
+              <td class="px-3 py-2 text-xs text-slate-500">{{ item.existing }}</td>
+              <td class="px-3 py-2 text-[10px]">
+                {% if item.issues %}<span class="text-rose-700">{{ item.issues|join:" · " }}</span>{% else %}<span class="text-emerald-700">OK</span>{% endif %}
+              </td>
+            </tr>{% empty %}<tr><td colspan="8" class="py-10 text-center text-slate-400">Aucune ligne dans le fichier.</td></tr>{% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% if user_role == 'directeur' %}
+      <div class="p-3 border-t"><button class="bg-emerald-600 text-white px-5 py-3 rounded-xl text-xs font-semibold">
+        <i class="fas fa-check-double"></i> Appliquer les lignes cochées</button></div>
+      {% else %}<p class="p-3 text-xs text-amber-700">Le directeur doit confirmer l'application.</p>{% endif %}
+    </form>
+    {% else %}
+    <p class="p-10 text-center text-slate-400 text-sm">Envoyez un fichier pour afficher l'aperçu.</p>
+    {% endif %}
+  </div>
+</div>
+
+<div class="bg-white rounded-xl border overflow-hidden mt-5">
+  <div class="px-4 py-3 border-b"><p class="text-sm font-bold text-slate-800">Historique des imports</p></div>
+  <table class="w-full text-sm">
+    <thead><tr class="bg-slate-50 text-[10px] uppercase text-slate-500">
+      <th class="px-4 py-2 text-left">Date</th><th class="px-4 py-2 text-left">Session</th>
+      <th class="px-4 py-2">Format</th><th class="px-4 py-2">Lignes</th>
+      <th class="px-4 py-2">Statut</th><th class="px-4 py-2 text-left">Source</th>
+    </tr></thead>
+    <tbody class="divide-y">
+      {% for imp in imports %}<tr>
+        <td class="px-4 py-2 text-xs">{{ imp.created_at|date:"d/m/Y H:i" }}</td>
+        <td class="px-4 py-2 text-xs">{{ imp.session.academic_year.name }}</td>
+        <td class="px-4 py-2 text-center text-xs">{{ imp.get_file_format_display }}</td>
+        <td class="px-4 py-2 text-center">{{ imp.summary.rows }}</td>
+        <td class="px-4 py-2 text-center text-xs">{{ imp.get_status_display }}</td>
+        <td class="px-4 py-2 text-xs text-slate-500">{{ imp.source_ref|default:"—" }}</td>
+      </tr>{% empty %}<tr><td colspan="6" class="py-8 text-center text-slate-400">Aucun import.</td></tr>{% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endblock %}

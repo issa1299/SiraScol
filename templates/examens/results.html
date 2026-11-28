@@ -3,7 +3,10 @@
 {% block exam_content %}
 <div class="mb-4">
   <h1 class="text-lg font-bold text-slate-800">Résultats DEF / BAC</h1>
-  <p class="text-xs text-slate-500">Saisie manuelle ou import officiel (phase 6b). Le statut administratif du dossier reste indépendant du résultat.</p>
+  <p class="text-xs text-slate-500">Le statut administratif du dossier reste indépendant du résultat.</p>
+  <a href="{% url 'examens:result_import' %}" class="inline-flex items-center gap-2 mt-2 px-4 py-2.5 rounded-xl bg-violet-600 text-white text-xs font-semibold">
+    <i class="fas fa-file-import"></i> Importer des résultats (Excel / CSV / PDF)
+  </a>
 </div>
 
 <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-7 gap-2 mb-5">

@@ -14,7 +14,7 @@ from students.models import Enrollment, Student
 
 from .models import (
     Candidate, CandidateDocument, ExamResult, ExamSession, ListTransmission, Recipient,
-    RequiredDocument, ResultHistory, SubjectResult,
+    RequiredDocument, ResultHistory, ResultImport, SubjectResult,
 )
 
 
@@ -399,6 +399,95 @@ class ExamensTests(TestCase):
         text = '\n'.join(page.extract_text() or '' for page in PdfReader(BytesIO(pdf.content)).pages)
         self.assertIn('PLACE-7', text)
         self.assertIn('consultation interne', text)
+
+    def test_phase6b_excel_preview_and_apply(self):
+        from openpyxl import Workbook
+        candidate = Candidate.objects.create(
+            student=self.student9, session=self.session_def, official_number='OFF-10'
+        )
+        wb = Workbook()
+        ws = wb.active
+        ws.append(['N° officiel', 'Décision', 'Moyenne', 'Mention', 'Matières'])
+        ws.append(['OFF-10', 'Admis', '15,5', 'Bien', 'Mathématiques:16'])
+        ws.append(['OFF-10', 'Admis', '15', '', ''])
+        ws.append(['INCONNU', 'Admis', '10', '', ''])
+        buf = BytesIO()
+        wb.save(buf)
+        buf.seek(0)
+        uploaded = SimpleUploadedFile('resultats.xlsx', buf.getvalue(),
+                                      content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+        response = self.client.post(reverse('examens:result_import'), {
+            'session': self.session_def.pk, 'file_format': 'xlsx', 'file': uploaded,
+            'source_ref': 'Liste académie',
+        })
+        self.assertEqual(response.status_code, 302)
+        imp = ResultImport.objects.get()
+        self.assertEqual(imp.summary['rows'], 3)
+        self.assertEqual(imp.preview[0]['candidate_id'], candidate.pk)
+        self.assertFalse(imp.preview[0]['issues'])
+        self.assertIn('doublon dans le fichier', imp.preview[1]['issues'])
+        self.assertIn('candidat introuvable', imp.preview[2]['issues'])
+
+        response = self.client.post(
+            reverse('examens:result_import_apply', args=[imp.pk]), {'apply_0': 'on'}
+        )
+        self.assertEqual(response.status_code, 302)
+        result = ExamResult.objects.get(candidate=candidate)
+        self.assertEqual(result.source, 'import_officiel')
+        self.assertEqual(result.source_ref, 'Liste académie')
+        self.assertEqual(result.subjects.count(), 1)
+        imp.refresh_from_db()
+        self.assertEqual(imp.status, 'applique')
+
+    def test_phase6b_does_not_overwrite_unchecked_definitive_result(self):
+        candidate = Candidate.objects.create(
+            student=self.student9, session=self.session_def, official_number='OFF-20'
+        )
+        ExamResult.objects.create(candidate=candidate, decision='admis', average=Decimal('16'))
+        from openpyxl import Workbook
+        wb = Workbook()
+        wb.active.append(['N° officiel', 'Décision'])
+        wb.active.append(['OFF-20', 'Échoué'])
+        buf = BytesIO()
+        wb.save(buf)
+        buf.seek(0)
+        uploaded = SimpleUploadedFile('r.xlsx', buf.getvalue())
+        self.client.post(reverse('examens:result_import'), {
+            'session': self.session_def.pk, 'file_format': 'xlsx', 'file': uploaded,
+        })
+        imp = ResultImport.objects.get()
+        self.assertTrue(any(any('résultat définitif existant' in issue for issue in i['issues'])
+                            for i in imp.preview))
+        self.client.post(reverse('examens:result_import_apply', args=[imp.pk]))
+        candidate.refresh_from_db()
+        self.assertEqual(candidate.exam_result.decision, 'admis')
+
+    def test_phase6b_csv_and_pdf_parsing(self):
+        candidate = Candidate.objects.create(
+            student=self.student9, session=self.session_def, official_number='OFF-30'
+        )
+        csv_file = SimpleUploadedFile(
+            'r.csv', b'N\xc2\xb0 officiel,Decision\nOFF-30,Admis\n', content_type='text/csv'
+        )
+        self.client.post(reverse('examens:result_import'), {
+            'session': self.session_def.pk, 'file_format': 'csv', 'file': csv_file,
+        })
+        imp = ResultImport.objects.order_by('-pk').first()
+        self.assertEqual(imp.preview[0]['official_number'], 'OFF-30')
+        self.assertEqual(imp.preview[0]['decision'], 'admis')
+
+        from reportlab.pdfgen import canvas
+        buf = BytesIO()
+        pdf = canvas.Canvas(buf)
+        pdf.drawString(50, 700, 'OFF-30 Admis')
+        pdf.save()
+        buf.seek(0)
+        pdf_file = SimpleUploadedFile('r.pdf', buf.getvalue(), content_type='application/pdf')
+        response = self.client.post(reverse('examens:result_import'), {
+            'session': self.session_def.pk, 'file_format': 'pdf', 'file': pdf_file,
+        })
+        self.assertEqual(response.status_code, 302)
+        self.assertTrue(ResultImport.objects.filter(file_format='pdf').exists())
 
     def test_import_from_class_9_and_terminale(self):
         for section, expected in (('candidats_def', 'Neuf'), ('candidats_bac', 'Terminal')):

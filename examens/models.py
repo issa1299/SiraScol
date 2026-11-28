@@ -125,6 +125,41 @@ class SubjectResult(models.Model):
         return f'{self.subject_name} : {self.score}'
 
 
+class ResultImport(models.Model):
+    """Lot d'import de résultats, conservé avec son aperçu et son historique."""
+    FORMAT_CHOICES = [
+        ('xlsx', 'Excel'), ('csv', 'CSV'), ('pdf', 'PDF'),
+    ]
+    STATUS_CHOICES = [
+        ('apercu', 'Aperçu — en attente de confirmation'),
+        ('applique', 'Appliqué'),
+        ('annule', 'Annulé'),
+    ]
+    session = models.ForeignKey(ExamSession, on_delete=models.PROTECT,
+                                related_name='result_imports')
+    file = models.FileField(upload_to='examens/resultats/', blank=True, null=True)
+    file_format = models.CharField(max_length=5, choices=FORMAT_CHOICES)
+    source_ref = models.CharField(max_length=200, blank=True,
+                                  verbose_name='Référence de la source officielle')
+    preview = models.JSONField(default=list)
+    summary = models.JSONField(default=dict)
+    status = models.CharField(max_length=10, choices=STATUS_CHOICES, default='apercu')
+    applied_at = models.DateTimeField(null=True, blank=True)
+    applied_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL,
+                                   null=True, blank=True, related_name='exam_result_imports')
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL,
+                                   null=True, blank=True, related_name='exam_result_uploads')
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name = 'Import de résultats'
+        verbose_name_plural = 'Imports de résultats'
+        ordering = ['-created_at']
+
+    def __str__(self):
+        return f'Import {self.get_file_format_display()} — {self.session} ({self.get_status_display()})'
+
+
 class ResultHistory(models.Model):
     """Traçabilité des modifications de résultats."""
     result = models.ForeignKey(ExamResult, on_delete=models.CASCADE,
