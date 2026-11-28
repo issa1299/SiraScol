@@ -1,31 +1,98 @@
 {% extends "examens/base_examens.html" %}
 {% block exam_title %}Résultats des examens{% endblock %}
 {% block exam_content %}
-<p class="text-xs text-slate-500 mb-4">Saisie des résultats et du statut de présence. Les dossiers sont affichés pour l’année de travail sélectionnée.</p>
-<div class="bg-white rounded-xl border overflow-hidden">
-  <div class="overflow-x-auto">
-    <table class="w-full text-sm min-w-[800px]">
-      <thead><tr class="bg-slate-50 text-[10px] uppercase text-slate-500">
-        <th class="px-4 py-2 text-left">N° candidat</th><th class="px-4 py-2 text-left">Candidat</th>
-        <th class="px-4 py-2">Examen</th><th class="px-4 py-2">Résultat actuel</th>
-        <th class="px-4 py-2 text-left">Nouveau résultat</th><th class="px-4 py-2 text-left">Observations</th><th class="px-4 py-2"></th>
-      </tr></thead>
-      <tbody class="divide-y">
-        {% for c in rows %}<tr>
-          <form method="post">
-            {% csrf_token %}
-            <input type="hidden" name="candidate" value="{{ c.pk }}">
-            <td class="px-4 py-2 font-mono text-xs text-blue-700">{{ c.registration_number }}</td>
-            <td class="px-4 py-2 font-semibold text-slate-800">{{ c.candidate_name }}</td>
-            <td class="px-4 py-2 text-center text-xs">{{ c.session.get_type_display }}</td>
-            <td class="px-4 py-2 text-center text-xs">{{ c.get_status_display }}</td>
-            <td class="px-4 py-2"><select name="status" class="form-input text-xs">{% for v, l in statuses %}<option value="{{ v }}" {% if c.status == v %}selected{% endif %}>{{ l }}</option>{% endfor %}</select></td>
-            <td class="px-4 py-2"><input type="text" name="notes" value="{{ c.notes }}" class="form-input text-xs"></td>
-            <td class="px-4 py-2"><button class="bg-blue-600 text-white px-3 py-2 rounded-lg text-[11px] font-semibold">Enregistrer</button></td>
-          </form>
-        </tr>{% empty %}<tr><td colspan="7" class="py-12 text-center text-slate-400">Aucun candidat pour cette année scolaire.</td></tr>{% endfor %}
-      </tbody>
-    </table>
+<div class="mb-4">
+  <h1 class="text-lg font-bold text-slate-800">Résultats DEF / BAC</h1>
+  <p class="text-xs text-slate-500">Saisie manuelle ou import officiel (phase 6b). Le statut administratif du dossier reste indépendant du résultat.</p>
+</div>
+
+<div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-7 gap-2 mb-5">
+  <div class="bg-white rounded-xl border p-3"><p class="text-[10px] uppercase text-slate-400">Candidats</p><p class="text-lg font-bold">{{ stats.total }}</p></div>
+  <div class="bg-white rounded-xl border p-3"><p class="text-[10px] uppercase text-slate-400">Décidés</p><p class="text-lg font-bold text-slate-700">{{ stats.decided }}</p></div>
+  <div class="bg-white rounded-xl border p-3"><p class="text-[10px] uppercase text-slate-400">Admis</p><p class="text-lg font-bold text-emerald-600">{{ stats.admitted }}</p></div>
+  <div class="bg-white rounded-xl border p-3"><p class="text-[10px] uppercase text-slate-400">Échoués</p><p class="text-lg font-bold text-rose-600">{{ stats.failed }}</p></div>
+  <div class="bg-white rounded-xl border p-3"><p class="text-[10px] uppercase text-slate-400">Absents</p><p class="text-lg font-bold text-amber-600">{{ stats.absent }}</p></div>
+  <div class="bg-white rounded-xl border p-3"><p class="text-[10px] uppercase text-slate-400">Taux réussite</p><p class="text-lg font-bold text-blue-600">{{ stats.rate }}%</p></div>
+  <div class="bg-white rounded-xl border p-3"><p class="text-[10px] uppercase text-slate-400">H / F</p><p class="text-lg font-bold">{{ stats.male }} / {{ stats.female }}</p></div>
+</div>
+
+<div class="grid grid-cols-1 md:grid-cols-2 gap-4 mb-5">
+  <div class="bg-white rounded-xl border p-4">
+    <p class="text-xs font-bold text-slate-800 mb-2">Répartition par classe</p>
+    {% for name, n in by_class %}<div class="flex justify-between py-1 border-b last:border-0 text-xs"><span>{{ name }}</span><span class="font-bold">{{ n }}</span></div>{% empty %}<p class="text-xs text-slate-400">Aucune donnée.</p>{% endfor %}
+  </div>
+  <div class="bg-white rounded-xl border p-4">
+    <p class="text-xs font-bold text-slate-800 mb-2">Répartition par série (BAC)</p>
+    {% for name, n in by_series %}<div class="flex justify-between py-1 border-b last:border-0 text-xs"><span>{{ name }}</span><span class="font-bold">{{ n }}</span></div>{% empty %}<p class="text-xs text-slate-400">Aucune donnée.</p>{% endfor %}
   </div>
 </div>
+
+<form method="get" class="bg-white rounded-xl border p-3 mb-4 flex flex-wrap gap-2">
+  <input type="text" name="q" value="{{ q }}" placeholder="Nom, matricule, n° officiel…" class="form-input flex-1 min-w-[12rem]">
+  <select name="type" class="form-input sm:w-40">
+    <option value="">Tous examens</option>
+    <option value="def" {% if filter_type == 'def' %}selected{% endif %}>DEF</option>
+    <option value="bac" {% if filter_type == 'bac' %}selected{% endif %}>BAC</option>
+  </select>
+  <select name="session" class="form-input sm:w-60">
+    <option value="">Toutes sessions</option>
+    {% for s in sessions %}<option value="{{ s.pk }}" {% if filter_session == s.pk|stringformat:'s' %}selected{% endif %}>{{ s.get_type_display }} · {{ s.academic_year.name }}</option>{% endfor %}
+  </select>
+  <button class="bg-slate-800 text-white px-4 py-2.5 min-h-[44px] rounded-xl text-xs font-semibold">Filtrer</button>
+</form>
+
+<form method="post" class="space-y-3">
+  {% csrf_token %}
+  <div class="bg-white rounded-xl border p-3 flex items-center justify-between">
+    <label class="flex items-center gap-2 text-sm font-semibold text-slate-700 cursor-pointer">
+      <input type="checkbox" id="select-all" class="w-4 h-4"> Tout sélectionner
+    </label>
+    <span class="text-[11px] text-slate-400">Seuls les candidats cochés sont enregistrés</span>
+  </div>
+  {% for row in rows %}
+  <div class="bg-white rounded-xl border p-4 results-row">
+    <div class="flex items-start justify-between gap-2 mb-3">
+      <label class="flex items-start gap-2 cursor-pointer">
+        <input type="checkbox" name="select_{{ row.candidate.pk }}" class="row-select w-4 h-4 mt-1">
+        <span>
+          <span class="font-semibold">{{ row.candidate.candidate_name }}</span>
+          <span class="block text-[10px] text-slate-400 font-mono">{{ row.candidate.registration_number }} · {{ row.candidate.candidate_matricule }} · n° officiel {{ row.candidate.official_number|default:"—" }}</span>
+        </span>
+      </label>
+      <div class="flex items-center gap-2">
+        {% if row.result and row.result.decision != 'en_attente' %}<span class="px-2 py-0.5 rounded-lg text-[10px] font-bold bg-blue-50 text-blue-700">{{ row.result.get_decision_display }}</span>{% endif %}
+        {% if row.result %}<a href="{% url 'examens:result_fiche_pdf' row.candidate.pk %}" class="text-xs text-rose-600 hover:underline"><i class="fas fa-file-pdf"></i> Fiche</a>{% endif %}
+      </div>
+    </div>
+    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+      <div><label class="text-[10px] text-slate-500">Décision</label>
+        <select name="decision_{{ row.candidate.pk }}" class="form-input text-xs">
+          {% for v, l in decisions %}<option value="{{ v }}" {% if row.result and row.result.decision == v %}selected{% endif %}>{{ l }}</option>{% endfor %}
+        </select></div>
+      <div><label class="text-[10px] text-slate-500">Moyenne</label>
+        <input name="average_{{ row.candidate.pk }}" value="{% if row.result and row.result.average %}{{ row.result.average }}{% endif %}" class="form-input text-xs" placeholder="ex: 12,5"></div>
+      <div><label class="text-[10px] text-slate-500">Mention</label>
+        <input name="mention_{{ row.candidate.pk }}" value="{{ row.result.mention|default:'' }}" class="form-input text-xs"></div>
+      <div><label class="text-[10px] text-slate-500">Date de proclamation</label>
+        <input value="{% if row.result and row.result.proclaimed_at %}{{ row.result.proclaimed_at|date:'d/m/Y' }}{% else %}—{% endif %}" class="form-input text-xs bg-slate-50" disabled></div>
+    </div>
+    <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 mt-2">
+      <div><label class="text-[10px] text-slate-500">Notes par matière — « Mathématiques:12,5; Français:14 »</label>
+        <input name="subjects_{{ row.candidate.pk }}" value="{{ row.subjects }}" class="form-input text-xs"></div>
+      <div><label class="text-[10px] text-slate-500">Observation</label>
+        <input name="notes_{{ row.candidate.pk }}" value="{{ row.result.notes|default:'' }}" class="form-input text-xs"></div>
+    </div>
+  </div>
+  {% empty %}
+  <p class="text-center text-slate-400 py-8">Aucun candidat pour ces filtres.</p>
+  {% endfor %}
+  <div class="sticky bottom-16 md:bottom-4 bg-white border shadow-lg rounded-2xl p-3 flex gap-2 z-10">
+    <button class="flex-1 bg-blue-600 text-white py-3 rounded-xl text-sm font-semibold"><i class="fas fa-save"></i> Enregistrer les résultats</button>
+  </div>
+</form>
+<script>
+document.getElementById('select-all').addEventListener('change', function () {
+  document.querySelectorAll('.row-select').forEach(function (cb) { cb.checked = this.checked; }, this);
+});
+</script>
 {% endblock %}

@@ -6,6 +6,7 @@ externes, dossiers et pièces, import depuis les classes de 9ᵉ / Terminale,
 listes, statistiques, résultats et impressions.
 """
 from datetime import date
+from decimal import Decimal, InvalidOperation
 from io import BytesIO
 
 from django.contrib import messages
@@ -24,7 +25,8 @@ from students.models import Enrollment, Student
 
 from .forms import CandidateForm, RecipientForm, RequiredDocumentForm, SessionForm
 from .models import (
-    Candidate, CandidateDocument, ExamSession, ListTransmission, Recipient, RequiredDocument,
+    Candidate, CandidateDocument, ExamResult, ExamSession, ListTransmission, Recipient,
+    RequiredDocument, ResultHistory, SubjectResult,
 )
 
 
@@ -504,19 +506,190 @@ def lists_stats(request):
 
 @role_required('directeur', 'secretaire', 'admin')
 def results(request):
+    """Saisie et consultation des résultats DEF/BAC, avec traçabilité."""
     year = get_selected_year(request)
-    qs = Candidate.objects.filter(session__academic_year=year) if year else Candidate.objects.all()
-    qs = qs.select_related('student', 'session')
+    qs = Candidate.objects.select_related('student', 'session', 'classroom')
+    if year:
+        qs = qs.filter(session__academic_year=year)
+    exam_type = request.GET.get('type', '')
+    session_id = request.GET.get('session', '')
+    if exam_type:
+        qs = qs.filter(session__type=exam_type)
+    if session_id:
+        qs = qs.filter(session_id=session_id)
+    qs = _search(qs, (request.GET.get('q') or '').strip())
+    candidates = list(qs)
+
     if request.method == 'POST':
-        candidate = get_object_or_404(Candidate, pk=request.POST.get('candidate'))
-        candidate.status = request.POST.get('status', candidate.status)
-        candidate.notes = request.POST.get('notes', candidate.notes)
-        candidate.save()
-        messages.success(request, 'Résultat enregistré.')
+        saved = 0
+        for candidate in candidates:
+            if request.POST.get(f'select_{candidate.pk}') != 'on':
+                continue
+            decision = request.POST.get(f'decision_{candidate.pk}', 'en_attente')
+            if decision not in dict(ExamResult.DECISION_CHOICES):
+                continue
+            average = None
+            raw = (request.POST.get(f'average_{candidate.pk}') or '').strip()
+            if raw:
+                try:
+                    average = Decimal(raw.replace(',', '.'))
+                except InvalidOperation:
+                    pass
+            previous = ExamResult.objects.filter(candidate=candidate).first()
+            changes = {}
+            if previous:
+                for field, value in (
+                    ('decision', decision),
+                    ('average', str(average) if average is not None else ''),
+                    ('mention', request.POST.get(f'mention_{candidate.pk}', '')),
+                    ('notes', request.POST.get(f'notes_{candidate.pk}', '')),
+                ):
+                    old = getattr(previous, field)
+                    old_value = str(old) if old is not None else ''
+                    if old_value != str(value):
+                        changes[field] = {'from': old_value, 'to': str(value)}
+            result, created = ExamResult.objects.update_or_create(
+                candidate=candidate,
+                defaults={
+                    'decision': decision,
+                    'average': average,
+                    'mention': request.POST.get(f'mention_{candidate.pk}', ''),
+                    'notes': request.POST.get(f'notes_{candidate.pk}', ''),
+                    'source': 'manuelle',
+                    'recorded_by': request.user,
+                },
+            )
+            ResultHistory.objects.create(
+                result=result,
+                changes=changes or {'action': 'creation' if created else 'sans changement'},
+                changed_by=request.user,
+            )
+            candidate.status = {
+                'en_attente': 'inscrit', 'admis': 'admis', 'eche': 'eche',
+                'absent': 'absent', 'autre': 'inscrit',
+            }[decision]
+            candidate.save(update_fields=['status'])
+
+            # Notes par matière : « Mathématiques:12,5; Français:14 »
+            result.subjects.all().delete()
+            for part in (request.POST.get(f'subjects_{candidate.pk}') or '').split(';'):
+                name, _, score = part.partition(':')
+                if not name.strip() or not score.strip():
+                    continue
+                try:
+                    value = Decimal(score.strip().replace(',', '.'))
+                except InvalidOperation:
+                    continue
+                SubjectResult.objects.create(result=result, subject_name=name.strip(),
+                                             score=value)
+            saved += 1
+        messages.success(request, f'{saved} résultat(s) enregistré(s).')
         return redirect('examens:results')
+
+    results_map = {r.candidate_id: r for r in ExamResult.objects.filter(
+        candidate__in=candidates
+    ).select_related('candidate')}
+    rows = []
+    for candidate in candidates:
+        result = results_map.get(candidate.pk)
+        subjects = ''
+        if result:
+            subjects = '; '.join(
+                f'{s.subject_name}:{s.score}' for s in result.subjects.all()
+            )
+        rows.append({'candidate': candidate, 'result': result, 'subjects': subjects})
+
+    # Statistiques calculées uniquement sur les décisions définitives connues.
+    decided = sum(1 for r in rows if r['result'] and r['result'].is_definitive)
+    admitted = sum(1 for r in rows if r['result'] and r['result'].decision == 'admis')
+    failed = sum(1 for r in rows if r['result'] and r['result'].decision == 'eche')
+    absent = sum(1 for r in rows if r['result'] and r['result'].decision == 'absent')
+    stats = {
+        'total': len(rows), 'decided': decided, 'admitted': admitted,
+        'failed': failed, 'absent': absent,
+        'rate': round(admitted * 100 / decided) if decided else 0,
+        'male': sum(1 for r in rows if r['candidate'].candidate_gender_display == 'Masculin'),
+        'female': sum(1 for r in rows if r['candidate'].candidate_gender_display == 'Féminin'),
+    }
+    by_class = []
+    for classroom in (ClassRoom.objects.filter(academic_year=year) if year
+                      else ClassRoom.objects.none()):
+        n = sum(1 for r in rows if r['candidate'].classroom_id == classroom.pk)
+        if n:
+            by_class.append((classroom.name, n))
+    by_series = []
+    for value, label in Candidate.SERIES_CHOICES:
+        if not value:
+            continue
+        n = sum(1 for r in rows if r['candidate'].series == value)
+        if n:
+            by_series.append((label, n))
     return render(request, 'examens/results.html', _base(
-        request, 'resultats', rows=qs[:300], statuses=Candidate.STATUS_CHOICES,
+        request, 'resultats', rows=rows, stats=stats, by_class=by_class,
+        by_series=by_series, decisions=ExamResult.DECISION_CHOICES,
+        filter_type=exam_type, filter_session=session_id,
+        q=request.GET.get('q', ''),
+        sessions=(ExamSession.objects.filter(academic_year=year) if year
+                  else ExamSession.objects.all()),
     ))
+
+
+@role_required('directeur', 'secretaire', 'admin')
+def result_fiche_pdf(request, pk):
+    """Fiche individuelle de résultat (consultation interne)."""
+    from reportlab.lib.pagesizes import A4
+    from reportlab.pdfgen import canvas
+
+    candidate = get_object_or_404(Candidate, pk=pk)
+    result = get_object_or_404(ExamResult, candidate=candidate)
+    from core.models import SchoolSettings
+    school = SchoolSettings.get_solo()
+    buf = BytesIO()
+    pdf = canvas.Canvas(buf, pagesize=A4)
+    width, height = A4
+    y = height - 60
+    name = (getattr(school, 'name', None) or 'Établissement scolaire')
+    pdf.setFont('Helvetica-Bold', 14)
+    pdf.drawCentredString(width / 2, y, name[:80])
+    y -= 24
+    pdf.setFont('Helvetica-Bold', 12)
+    pdf.drawCentredString(width / 2, y, 'FICHE DE RESULTAT — CONSULTATION INTERNE')
+    y -= 30
+    lines = [
+        f'Candidat : {candidate.candidate_name}',
+        f'Matricule : {candidate.candidate_matricule or "—"}',
+        f'Numero officiel de place : {candidate.official_number or "—"}',
+        f'Examen : {candidate.session.get_type_display()} — {candidate.session.kind}',
+        f'Session : {candidate.session.academic_year.name}',
+        f'Serie : {candidate.get_series_display() or "—"}',
+        f'Centre : {candidate.exam_center or candidate.session.center or "—"}',
+        f'Academie : {candidate.academy or candidate.session.academy or "—"}',
+        f'Decision : {result.get_decision_display()}',
+        f'Moyenne : {result.average if result.average is not None else "—"}',
+        f'Mention : {result.mention or "—"}',
+        f'Date de proclamation : {result.proclaimed_at.strftime("%d/%m/%Y") if result.proclaimed_at else "—"}',
+    ]
+    pdf.setFont('Helvetica', 11)
+    for line in lines:
+        pdf.drawString(70, y, line[:95])
+        y -= 20
+    y -= 8
+    pdf.setFont('Helvetica-Bold', 11)
+    pdf.drawString(70, y, 'NOTES PAR MATIERE')
+    y -= 18
+    pdf.setFont('Helvetica', 10)
+    for subject in result.subjects.all():
+        pdf.drawString(70, y, f'- {subject.subject_name[:50]} : {subject.score}')
+        y -= 16
+    y -= 10
+    pdf.setFont('Helvetica-Bold', 10)
+    pdf.drawString(70, y,
+                   'Document de consultation interne - ne remplace pas le releve officiel')
+    pdf.showPage()
+    pdf.save()
+    resp = HttpResponse(buf.getvalue(), content_type='application/pdf')
+    resp['Content-Disposition'] = f'attachment; filename="resultat_{candidate.registration_number}.pdf"'
+    return resp
 
 
 @role_required('directeur', 'secretaire', 'admin')

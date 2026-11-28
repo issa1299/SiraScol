@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """Tests du module Examens nationaux : DEF (9ᵉ) et BAC (Terminale)."""
 from datetime import date
+from decimal import Decimal
 from io import BytesIO
 
 from django.contrib.auth.models import User
@@ -12,7 +13,8 @@ from academics.models import AcademicYear, ClassRoom, Cycle, Level
 from students.models import Enrollment, Student
 
 from .models import (
-    Candidate, CandidateDocument, ExamSession, ListTransmission, Recipient, RequiredDocument,
+    Candidate, CandidateDocument, ExamResult, ExamSession, ListTransmission, Recipient,
+    RequiredDocument, ResultHistory, SubjectResult,
 )
 
 
@@ -355,6 +357,48 @@ class ExamensTests(TestCase):
         })
         self.assertEqual(response.status_code, 302)
         self.assertTrue(Recipient.objects.filter(name='Académie de Bamako').exists())
+
+    def test_phase6a_result_entry_history_stats_and_fiche(self):
+        candidate = Candidate.objects.create(
+            student=self.student9, session=self.session_def, official_number='PLACE-7'
+        )
+        response = self.client.post(reverse('examens:results'), {
+            f'select_{candidate.pk}': 'on',
+            f'decision_{candidate.pk}': 'admis',
+            f'average_{candidate.pk}': '14,25',
+            f'mention_{candidate.pk}': 'Assez Bien',
+            f'subjects_{candidate.pk}': 'Mathématiques:15; Français:13,5',
+            f'notes_{candidate.pk}': 'Décision du jury',
+        })
+        self.assertEqual(response.status_code, 302)
+        result = ExamResult.objects.get(candidate=candidate)
+        self.assertEqual(result.decision, 'admis')
+        self.assertEqual(result.average, Decimal('14.25'))
+        self.assertEqual(result.source, 'manuelle')
+        self.assertEqual(result.subjects.count(), 2)
+        self.assertEqual(ResultHistory.objects.filter(result=result).count(), 1)
+        candidate.refresh_from_db()
+        self.assertEqual(candidate.status, 'admis')
+
+        # Correction tracée.
+        self.client.post(reverse('examens:results'), {
+            f'select_{candidate.pk}': 'on',
+            f'decision_{candidate.pk}': 'eche',
+            f'average_{candidate.pk}': '9',
+        })
+        result.refresh_from_db()
+        self.assertEqual(result.decision, 'eche')
+        self.assertTrue(ResultHistory.objects.filter(result=result).count() >= 2)
+
+        html = self.client.get(reverse('examens:results')).content.decode('utf8')
+        self.assertIn('Taux réussite', html)
+
+        pdf = self.client.get(reverse('examens:result_fiche_pdf', args=[candidate.pk]))
+        self.assertEqual(pdf.status_code, 200)
+        from pypdf import PdfReader
+        text = '\n'.join(page.extract_text() or '' for page in PdfReader(BytesIO(pdf.content)).pages)
+        self.assertIn('PLACE-7', text)
+        self.assertIn('consultation interne', text)
 
     def test_import_from_class_9_and_terminale(self):
         for section, expected in (('candidats_def', 'Neuf'), ('candidats_bac', 'Terminal')):

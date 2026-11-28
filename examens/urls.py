@@ -16,6 +16,7 @@ urlpatterns = [
          name='required_document_delete'),
     path('listes-statistiques/', views.lists_stats, name='lists_stats'),
     path('resultats/', views.results, name='results'),
+    path('resultats/<int:pk>/fiche/', views.result_fiche_pdf, name='result_fiche_pdf'),
     path('sessions/', views.sessions_home, name='sessions'),
     path('transmission/', views.transmission_home, name='transmission'),
     path('transmission/destinataires/ajouter/', views.recipient_create,

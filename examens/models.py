@@ -62,6 +62,87 @@ class ExamSession(models.Model):
         super().save(*args, **kwargs)
 
 
+class ExamResult(models.Model):
+    """Résultat officiel d'un candidat (distinct du statut administratif)."""
+    DECISION_CHOICES = [
+        ('en_attente', 'En attente'),
+        ('admis', 'Admis'),
+        ('eche', 'Échoué'),
+        ('absent', 'Absent'),
+        ('autre', 'Autre décision officielle'),
+    ]
+    SOURCE_CHOICES = [
+        ('manuelle', 'Saisie manuelle'),
+        ('import_officiel', 'Import depuis source officielle'),
+    ]
+    candidate = models.OneToOneField('Candidate', on_delete=models.CASCADE,
+                                     related_name='exam_result')
+    decision = models.CharField(max_length=12, choices=DECISION_CHOICES,
+                                default='en_attente')
+    average = models.DecimalField(max_digits=5, decimal_places=2, null=True, blank=True)
+    mention = models.CharField(max_length=80, blank=True)
+    source = models.CharField(max_length=16, choices=SOURCE_CHOICES, default='manuelle')
+    source_ref = models.CharField(max_length=200, blank=True,
+                                  verbose_name='Référence de la source')
+    proclaimed_at = models.DateTimeField(null=True, blank=True,
+                                         verbose_name='Date de proclamation')
+    notes = models.TextField(blank=True)
+    recorded_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL,
+                                    null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = 'Résultat d’examen'
+        verbose_name_plural = 'Résultats d’examens'
+
+    def __str__(self):
+        return f'{self.candidate} — {self.get_decision_display()}'
+
+    @property
+    def is_definitive(self):
+        return self.decision in ('admis', 'eche', 'absent', 'autre')
+
+
+class SubjectResult(models.Model):
+    """Note par matière d'un résultat."""
+    result = models.ForeignKey(ExamResult, on_delete=models.CASCADE,
+                               related_name='subjects')
+    subject_name = models.CharField(max_length=120, verbose_name='Matière')
+    score = models.DecimalField(max_digits=5, decimal_places=2, null=True, blank=True)
+    coefficient = models.DecimalField(max_digits=3, decimal_places=1, default=1)
+
+    class Meta:
+        verbose_name = 'Note par matière'
+        verbose_name_plural = 'Notes par matière'
+        constraints = [
+            models.UniqueConstraint(fields=['result', 'subject_name'],
+                                    name='exam_unique_subject_result'),
+        ]
+        ordering = ['subject_name']
+
+    def __str__(self):
+        return f'{self.subject_name} : {self.score}'
+
+
+class ResultHistory(models.Model):
+    """Traçabilité des modifications de résultats."""
+    result = models.ForeignKey(ExamResult, on_delete=models.CASCADE,
+                               related_name='history')
+    changes = models.JSONField(default=dict)
+    changed_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL,
+                                   null=True, blank=True)
+    changed_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name = 'Historique de résultat'
+        verbose_name_plural = 'Historiques de résultats'
+        ordering = ['-changed_at']
+
+    def __str__(self):
+        return f'{self.result} — {self.changed_at:%d/%m/%Y %H:%M}'
+
+
 class Recipient(models.Model):
     """Destinataire configurable des listes (CAP, académie, autre service)."""
     TYPE_CHOICES = [
