@@ -314,7 +314,7 @@
             <nav class="sidebar-scroll p-3 space-y-0.5">
                 {% if user_role == 'enseignant' %}
                 <div class="nav-section">Mon espace</div>
-                <a href="{% url 'core:dashboard' %}" class="nav-link {% if request.path == '/' or request.resolver_match.url_name == 'dashboard' %}active{% endif %}">
+                <a href="{% url 'core:dashboard' %}" class="nav-link {% if request.path == '/' or request.resolver_match.app_name == 'core' and request.resolver_match.url_name == 'dashboard' %}active{% endif %}">
                     <i class="fas fa-home w-5 text-center"></i> Accueil
                 </a>
                 <a href="{% url 'teachers:portal_classes' %}" class="nav-link {% if '/personnel/espace' in request.path or '/enseignants/espace' in request.path %}active{% endif %}">
@@ -369,7 +369,7 @@
 
                 {# —— NAVIGATION —— #}
                 <div class="nav-section">Navigation</div>
-                <a href="{% url 'core:dashboard' %}" class="nav-link {% if request.path == '/' or request.resolver_match.url_name == 'dashboard' %}active{% endif %}">
+                <a href="{% url 'core:dashboard' %}" class="nav-link {% if request.path == '/' or request.resolver_match.app_name == 'core' and request.resolver_match.url_name == 'dashboard' %}active{% endif %}">
                     <i class="fas fa-home w-5 text-center"></i> Tableau de bord
                 </a>
                 {% if user_role == 'surveillant' %}
@@ -1007,10 +1007,17 @@ function closeCotesModal() {
   var nav = document.querySelector('.app-sidebar .sidebar-scroll');
   if (!nav) return;
   var key = 'sirascol_sidebar_scroll';
-  try {
-    var y = sessionStorage.getItem(key);
-    if (y) nav.scrollTop = parseInt(y, 10) || 0;
-  } catch(e) {}
+  function restoreScroll() {
+    try {
+      var y = sessionStorage.getItem(key);
+      if (y) nav.scrollTop = parseInt(y, 10) || 0;
+    } catch(e) {}
+  }
+  restoreScroll();
+  // La hauteur du menu peut changer après le rendu (polices, icônes) :
+  // on reapplique la position une fois la mise en page stabilisée.
+  if (window.requestAnimationFrame) requestAnimationFrame(restoreScroll);
+  else setTimeout(restoreScroll, 0);
   nav.addEventListener('scroll', function(){
     try { sessionStorage.setItem(key, String(nav.scrollTop)); } catch(e) {}
   });

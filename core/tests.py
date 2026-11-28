@@ -1,5 +1,7 @@
 # -*- coding: utf-8 -*-
 """Tests de sécurité et de configuration (régression)."""
+import re
+
 from django.test import TestCase, Client
 from django.urls import reverse
 from django.contrib.auth.models import User
@@ -25,6 +27,19 @@ class UploadValidatorTests(TestCase):
 
     def test_accepts_valid_pdf(self):
         self.assertEqual(validate_upload(self._File('note.pdf', 1024)).name, 'note.pdf')
+
+
+class SidebarActiveTests(TestCase):
+    def test_exam_dashboard_has_single_active_sidebar_item(self):
+        user = User.objects.create_user(username='sidebar_dir', password='x')
+        user.profile.role = 'directeur'
+        user.profile.save()
+        client = Client()
+        client.force_login(user)
+        html = client.get('/examens/').content.decode('utf8')
+        actives = re.findall(r'class="nav-link[^"]*active[^"]*"', html)
+        self.assertEqual(len(actives), 1)
+        self.assertIn('Examens nationaux', html)
 
 
 class ParentUsernameTests(TestCase):
