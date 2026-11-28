@@ -87,6 +87,50 @@ def _search(qs, q):
     return qs
 
 
+def _filtered_candidates(request):
+    """Filtres partagés entre « Listes et statistiques » et les exports."""
+    year = get_selected_year(request)
+    qs = Candidate.objects.select_related('student', 'session', 'classroom').order_by(
+        'registration_number'
+    )
+    if year:
+        qs = qs.filter(session__academic_year=year)
+    exam_type = request.GET.get('type', '')
+    session_id = request.GET.get('session', '')
+    classroom_id = request.GET.get('classroom', '')
+    series = request.GET.get('series', '')
+    if exam_type:
+        qs = qs.filter(session__type=exam_type)
+    if session_id:
+        qs = qs.filter(session_id=session_id)
+    if classroom_id:
+        qs = qs.filter(classroom_id=classroom_id)
+    if series:
+        qs = qs.filter(series=series)
+    qs = _search(qs, (request.GET.get('q') or '').strip())
+    return qs, year
+
+
+def _missing_documents(qs):
+    """Nombre de pièces obligatoires non validées, par candidat."""
+    requirements = {
+        session_id: list(RequiredDocument.objects.filter(
+            session_id=session_id, is_required=True
+        ).values_list('id', flat=True))
+        for session_id in set(qs.values_list('session_id', flat=True))
+    }
+    result = {}
+    for candidate in qs:
+        validated = set(candidate.documents.filter(
+            status='valide'
+        ).values_list('required_document_id', flat=True))
+        result[candidate.pk] = sum(
+            1 for requirement in requirements.get(candidate.session_id, [])
+            if requirement not in validated
+        )
+    return result
+
+
 @role_required('directeur', 'secretaire', 'admin')
 def exam_dashboard(request):
     year = get_selected_year(request)
@@ -397,23 +441,62 @@ def candidate_document_status(request, pk, doc_pk):
 
 @role_required('directeur', 'secretaire', 'admin')
 def lists_stats(request):
-    year = get_selected_year(request)
-    qs = Candidate.objects.filter(session__academic_year=year) if year else Candidate.objects.all()
-    by_type = {'DEF': qs.filter(session__type='def').count(), 'BAC': qs.filter(session__type='bac').count()}
+    qs, year = _filtered_candidates(request)
     total = qs.count()
+    by_type = {
+        'DEF': qs.filter(session__type='def').count(),
+        'BAC': qs.filter(session__type='bac').count(),
+    }
+    by_gender = {
+        'Masculin': qs.filter(Q(student__gender='M') | Q(external_gender='M')).count(),
+        'Féminin': qs.filter(Q(student__gender='F') | Q(external_gender='F')).count(),
+    }
     by_status = []
     for value, label in Candidate.REGISTRATION_STATUS_CHOICES:
         n = qs.filter(registration_status=value).count()
         by_status.append((label, n, round(n * 100 / total) if total else 0))
     by_class = []
-    classrooms = ClassRoom.objects.filter(academic_year=year) if year else ClassRoom.objects.none()
-    for classroom in classrooms:
+    for classroom in (ClassRoom.objects.filter(academic_year=year) if year
+                      else ClassRoom.objects.none()):
         n = qs.filter(classroom=classroom).count()
         if n:
             by_class.append((classroom.name, n))
+    by_series = []
+    for value, label in Candidate.SERIES_CHOICES:
+        if not value:
+            continue
+        n = qs.filter(series=value).count()
+        if n:
+            by_series.append((label, n))
+    missing = _missing_documents(qs)
+    incomplete = sum(1 for count in missing.values() if count)
+    rows = list(qs[:200])
+    for candidate in rows:
+        candidate.missing_count = missing.get(candidate.pk, 0)
+    report_links = [
+        ('general_def', 'Liste DEF'),
+        ('general_bac', 'Liste BAC'),
+        ('par_classe', 'Par classe'),
+        ('par_serie', 'Par série'),
+        ('incomplets', 'Dossiers incomplets'),
+        ('valides', 'Candidats validés'),
+    ]
     return render(request, 'examens/lists_stats.html', _base(
-        request, 'listes', by_type=by_type, by_status=by_status, by_class=by_class,
-        total=total,
+        request, 'listes', by_type=by_type, by_gender=by_gender, by_status=by_status,
+        by_class=by_class, by_series=by_series, total=total, incomplete=incomplete,
+        validated=qs.filter(registration_status='valide').count(),
+        rejected=qs.filter(registration_status='rejete').count(),
+        sessions=(ExamSession.objects.filter(academic_year=year) if year
+                  else ExamSession.objects.all()),
+        classrooms=(ClassRoom.objects.filter(academic_year=year) if year
+                    else ClassRoom.objects.none()),
+        series_choices=Candidate.SERIES_CHOICES,
+        filter_type=request.GET.get('type', ''),
+        filter_session=request.GET.get('session', ''),
+        filter_classroom=request.GET.get('classroom', ''),
+        filter_series=request.GET.get('series', ''),
+        q=request.GET.get('q', ''),
+        rows=rows, missing=missing, report_links=report_links,
     ))
 
 
@@ -619,30 +702,61 @@ def excel_import(request):
 
 @role_required('directeur', 'secretaire', 'admin')
 def export_report(request):
+    """Listes ciblées : général DEF/BAC, par classe, par série, incomplets, validés."""
     kind = request.GET.get('format', 'excel')
-    exam_type = request.GET.get('type', '')
-    year = get_selected_year(request)
-    qs = Candidate.objects.select_related('student', 'session', 'classroom').order_by('registration_number')
-    if year:
-        qs = qs.filter(session__academic_year=year)
-    if exam_type:
-        qs = qs.filter(session__type=exam_type)
-    headers = ['N° candidat', 'Nom et prénom', 'Sexe', 'Naissance', 'Matricule', 'Classe',
-               'Examen', 'Statut inscription', 'Frais payés']
+    report = request.GET.get('report', 'general')
+    qs, year = _filtered_candidates(request)
+
+    titles = {
+        'general_def': 'Liste générale des candidats DEF',
+        'general_bac': 'Liste générale des candidats BAC',
+        'par_classe': 'Liste des candidats par classe',
+        'par_serie': 'Liste des candidats par série',
+        'incomplets': 'Liste des dossiers incomplets',
+        'valides': 'Liste des candidatures validées',
+    }
+    title = titles.get(report, 'Liste des candidats DEF / BAC')
+    if report == 'general_def':
+        qs = qs.filter(session__type='def')
+    elif report == 'general_bac':
+        qs = qs.filter(session__type='bac')
+    elif report == 'valides':
+        qs = qs.filter(registration_status='valide')
+
+    missing = _missing_documents(qs)
+    if report == 'incomplets':
+        qs = qs.filter(pk__in=[pk for pk, count in missing.items() if count])
+    candidates = list(qs)
+    if report == 'par_classe':
+        candidates.sort(key=lambda c: (
+            c.classroom.name if c.classroom else '—', c.candidate_name
+        ))
+    elif report == 'par_serie':
+        candidates.sort(key=lambda c: (c.series or '—', c.candidate_name))
+    elif report == 'incomplets':
+        candidates.sort(key=lambda c: (-missing.get(c.pk, 0), c.candidate_name))
+
+    headers = ['N° candidat', 'N° officiel', 'Nom', 'Prénom', 'Sexe', 'Matricule',
+               'Classe', 'Série', 'Examen', 'Session', 'Statut inscription',
+               'Pièces manquantes']
     rows = []
-    for c in qs:
-        birth = c.candidate_birth_date
+    for c in candidates:
+        if c.student_id:
+            last, first = c.student.last_name, c.student.first_name
+        else:
+            last, first = c.external_last_name, c.external_first_name
         rows.append([
-            c.registration_number, c.candidate_name, c.candidate_gender_display,
-            birth.strftime('%d/%m/%Y') if birth else '—',
-            c.candidate_matricule or '—', c.classroom.name if c.classroom else '—',
-            c.session.get_type_display(), c.get_registration_status_display(),
-            'Oui' if c.fee_paid else 'Non',
+            c.registration_number, c.official_number or '—', last, first,
+            c.candidate_gender_display, c.candidate_matricule or '—',
+            c.classroom.name if c.classroom else '—', c.get_series_display(),
+            c.session.get_type_display(), c.session.kind,
+            c.get_registration_status_display(), missing.get(c.pk, 0),
         ])
+
     if kind == 'pdf':
         from core.list_pdf import build_list_pdf
-        return build_list_pdf('Liste des candidats DEF / BAC', '', headers, rows,
-                              'candidats_examens.pdf', landscape_mode=True)
+        return build_list_pdf(title, '', headers, rows, 'candidats_examens.pdf',
+                              landscape_mode=True)
     from openpyxl import Workbook
     from openpyxl.styles import Font, PatternFill
     wb = Workbook()
@@ -671,6 +785,8 @@ def candidate_fiche_pdf(request, pk):
     birth = candidate.candidate_birth_date
     lines = [
         f'Numero de candidat : {candidate.registration_number}',
+        f'Numero officiel de place : {candidate.official_number or "non attribue"}',
+        f'Type de candidature : {candidate.get_candidate_kind_display()}',
         f'Nom et prenom : {candidate.candidate_name}',
         f'Sexe : {candidate.candidate_gender_display}',
         f'Ne(e) le : {birth.strftime("%d/%m/%Y") if birth else "—"}',
@@ -681,6 +797,8 @@ def candidate_fiche_pdf(request, pk):
         f'Parent / tuteur : {candidate.parent_name or "—"}',
         f'Telephone parent : {candidate.parent_phone or "—"}',
         f'Centre d examen : {candidate.exam_center or candidate.session.center or "—"}',
+        f'Academie : {candidate.academy or candidate.session.academy or "—"}',
+        f'Session : {candidate.session.kind} ({candidate.session.get_status_display()})',
         f'Serie / specialite : {(candidate.get_series_display() + " " + candidate.speciality).strip()}',
         f'Classe de Terminale : {candidate.terminale_class or "—"}',
         f'Langue vivante : {candidate.get_living_language_display() or "—"}',
@@ -702,6 +820,24 @@ def candidate_fiche_pdf(request, pk):
     for line in lines:
         pdf.drawString(70, y, line[:95])
         y -= 22
+    y -= 8
+    pdf.setFont('Helvetica-Bold', 11)
+    pdf.drawString(70, y, 'PIECES DU DOSSIER')
+    y -= 20
+    pdf.setFont('Helvetica', 10)
+    for requirement in RequiredDocument.objects.filter(
+        session=candidate.session
+    ).order_by('order', 'name'):
+        piece = candidate.documents.filter(required_document=requirement).first()
+        if y < 70:
+            pdf.showPage()
+            y = height - 60
+            pdf.setFont('Helvetica', 10)
+        pdf.drawString(
+            70, y,
+            f'- {requirement.name[:55]} : {piece.get_status_display() if piece else "Manquant"}',
+        )
+        y -= 16
     pdf.showPage()
     pdf.save()
     resp = HttpResponse(buf.getvalue(), content_type='application/pdf')

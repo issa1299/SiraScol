@@ -257,6 +257,48 @@ class ExamensTests(TestCase):
         piece.refresh_from_db()
         self.assertEqual(piece.status, 'recu')
 
+    def test_phase4_stats_filters_and_reports(self):
+        requirement = RequiredDocument.objects.create(
+            session=self.session_def, code='photo', name='Photo', is_required=True
+        )
+        candidate = Candidate.objects.create(
+            student=self.student9, session=self.session_def, official_number='PLACE-42',
+            registration_status='valide',
+        )
+        html = self.client.get(reverse('examens:lists_stats')).content.decode('utf8')
+        for label in ('Total', 'DEF', 'BAC', 'Validées', 'Rejetées', 'Incomplètes',
+                      'Masculin', 'Féminin', 'Par série', 'Dossiers incomplets'):
+            self.assertIn(label, html)
+        self.assertIn(candidate.candidate_name, html)
+
+        filtered = self.client.get(
+            reverse('examens:lists_stats'), {'q': 'PLACE-42'}
+        ).content.decode('utf8')
+        self.assertIn(candidate.candidate_name, filtered)
+        other = Candidate.objects.filter(student=self.student12).first()
+        self.assertNotIn(
+            other.registration_number if other else 'D20260002', filtered
+        )
+
+        for report in ('general_def', 'general_bac', 'par_classe', 'par_serie',
+                       'incomplets', 'valides'):
+            response = self.client.get(reverse('examens:export'),
+                                       {'report': report, 'format': 'pdf'})
+            self.assertEqual(response.status_code, 200, report)
+            self.assertTrue(response.content.startswith(b'%PDF'), report)
+            response = self.client.get(reverse('examens:export'),
+                                       {'report': report, 'format': 'excel'})
+            self.assertEqual(response.status_code, 200, report)
+            self.assertTrue(response.content.startswith(b'PK'), report)
+
+        pdf = self.client.get(reverse('examens:candidate_fiche_pdf', args=[candidate.pk]))
+        self.assertEqual(pdf.status_code, 200)
+        from pypdf import PdfReader
+        text = '\n'.join(page.extract_text() or '' for page in PdfReader(BytesIO(pdf.content)).pages)
+        self.assertIn('Numero officiel de place', text)
+        self.assertIn('PLACE-42', text)
+        self.assertIn('Photo', text)
+
     def test_import_from_class_9_and_terminale(self):
         for section, expected in (('candidats_def', 'Neuf'), ('candidats_bac', 'Terminal')):
             response = self.client.get(reverse('examens:import_from_class') + '?section=' + section)

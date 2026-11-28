@@ -1,38 +1,100 @@
 {% extends "examens/base_examens.html" %}
 {% block exam_title %}Listes et statistiques{% endblock %}
 {% block exam_content %}
-<div class="grid grid-cols-2 md:grid-cols-4 gap-3 mb-5">
-  <div class="bg-white rounded-xl border p-4"><p class="text-[10px] uppercase font-bold text-slate-400">Total candidats</p><p class="text-2xl font-bold text-slate-900 mt-1">{{ total }}</p></div>
-  <div class="bg-white rounded-xl border p-4"><p class="text-[10px] uppercase font-bold text-slate-400">DEF</p><p class="text-2xl font-bold text-blue-600 mt-1">{{ by_type.DEF }}</p></div>
-  <div class="bg-white rounded-xl border p-4"><p class="text-[10px] uppercase font-bold text-slate-400">BAC</p><p class="text-2xl font-bold text-indigo-600 mt-1">{{ by_type.BAC }}</p></div>
-  <div class="bg-white rounded-xl border p-4"><p class="text-[10px] uppercase font-bold text-slate-400">Validés</p><p class="text-2xl font-bold text-emerald-600 mt-1">{% for label, n, pct in by_status %}{% if label == 'Validé' %}{{ n }}{% endif %}{% endfor %}</p></div>
+<div class="mb-4">
+  <h1 class="text-lg font-bold text-slate-800">Listes et statistiques des candidatures</h1>
+  <p class="text-xs text-slate-500">Toutes les données sont filtrées par l'année de travail sélectionnée.</p>
 </div>
 
-<div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-  <div class="bg-white rounded-xl border p-5">
-    <p class="text-sm font-bold text-slate-800 mb-3"><i class="fas fa-clipboard-check text-blue-600"></i> Statuts d’inscription</p>
+<form method="get" class="bg-white rounded-xl border p-3 mb-4 flex flex-wrap gap-2">
+  <input type="text" name="q" value="{{ q }}" placeholder="Nom, prénom, matricule, n° officiel…" class="form-input flex-1 min-w-[12rem]">
+  <select name="type" class="form-input sm:w-40">
+    <option value="">Tous examens</option>
+    <option value="def" {% if filter_type == 'def' %}selected{% endif %}>DEF</option>
+    <option value="bac" {% if filter_type == 'bac' %}selected{% endif %}>BAC</option>
+  </select>
+  <select name="session" class="form-input sm:w-48">
+    <option value="">Toutes sessions</option>
+    {% for s in sessions %}<option value="{{ s.pk }}" {% if filter_session == s.pk|stringformat:'s' %}selected{% endif %}>{{ s.get_type_display }} · {{ s.kind }}</option>{% endfor %}
+  </select>
+  <select name="classroom" class="form-input sm:w-44">
+    <option value="">Toutes classes</option>
+    {% for c in classrooms %}<option value="{{ c.pk }}" {% if filter_classroom == c.pk|stringformat:'s' %}selected{% endif %}>{{ c.name }}</option>{% endfor %}
+  </select>
+  <select name="series" class="form-input sm:w-44">
+    <option value="">Toutes séries</option>
+    {% for v, l in series_choices %}{% if v %}<option value="{{ v }}" {% if filter_series == v %}selected{% endif %}>{{ l }}</option>{% endif %}{% endfor %}
+  </select>
+  <button class="bg-slate-800 text-white px-4 py-2.5 min-h-[44px] rounded-xl text-xs font-semibold">Filtrer</button>
+</form>
+
+<div class="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2 mb-5">
+  <div class="bg-white rounded-xl border p-3"><p class="text-[10px] uppercase text-slate-400">Total</p><p class="text-xl font-bold text-slate-900">{{ total }}</p></div>
+  <div class="bg-white rounded-xl border p-3"><p class="text-[10px] uppercase text-slate-400">DEF</p><p class="text-xl font-bold text-blue-600">{{ by_type.DEF }}</p></div>
+  <div class="bg-white rounded-xl border p-3"><p class="text-[10px] uppercase text-slate-400">BAC</p><p class="text-xl font-bold text-indigo-600">{{ by_type.BAC }}</p></div>
+  <div class="bg-white rounded-xl border p-3"><p class="text-[10px] uppercase text-slate-400">Validées</p><p class="text-xl font-bold text-emerald-600">{{ validated }}</p></div>
+  <div class="bg-white rounded-xl border p-3"><p class="text-[10px] uppercase text-slate-400">Rejetées</p><p class="text-xl font-bold text-rose-600">{{ rejected }}</p></div>
+  <div class="bg-white rounded-xl border p-3"><p class="text-[10px] uppercase text-slate-400">Incomplètes</p><p class="text-xl font-bold text-amber-600">{{ incomplete }}</p></div>
+  <div class="bg-white rounded-xl border p-3"><p class="text-[10px] uppercase text-slate-400">Masculin</p><p class="text-xl font-bold text-slate-700">{{ by_gender.Masculin }}</p></div>
+  <div class="bg-white rounded-xl border p-3"><p class="text-[10px] uppercase text-slate-400">Féminin</p><p class="text-xl font-bold text-slate-700">{{ by_gender.Féminin }}</p></div>
+</div>
+
+<div class="grid grid-cols-1 md:grid-cols-3 gap-4 mb-5">
+  <div class="bg-white rounded-xl border p-4">
+    <p class="text-xs font-bold text-slate-800 mb-2">Statuts d'inscription</p>
     {% for label, n, pct in by_status %}
-    <div class="flex items-center justify-between py-2 border-b last:border-0">
+    <div class="flex items-center justify-between py-1.5 border-b last:border-0">
       <span class="text-xs text-slate-600">{{ label }}</span>
-      <div class="flex items-center gap-2"><div class="w-32 h-2 rounded-full bg-slate-100"><div class="h-2 rounded-full bg-blue-500" style="width:{{ pct }}%"></div></div><span class="text-xs font-bold text-slate-800 w-8 text-right">{{ n }}</span></div>
+      <div class="flex items-center gap-2"><div class="w-20 h-2 rounded-full bg-slate-100"><div class="h-2 rounded-full bg-blue-500" style="width:{{ pct }}%"></div></div><span class="text-xs font-bold w-6 text-right">{{ n }}</span></div>
     </div>
     {% endfor %}
   </div>
-  <div class="bg-white rounded-xl border p-5">
-    <p class="text-sm font-bold text-slate-800 mb-3"><i class="fas fa-school text-blue-600"></i> Candidats par classe</p>
-    {% for name, n in by_class %}
-    <div class="flex items-center justify-between py-2 border-b last:border-0"><span class="text-xs text-slate-600">{{ name }}</span><span class="text-xs font-bold text-slate-800">{{ n }}</span></div>
-    {% empty %}<p class="text-xs text-slate-400">Aucune donnée.</p>{% endfor %}
+  <div class="bg-white rounded-xl border p-4">
+    <p class="text-xs font-bold text-slate-800 mb-2">Par classe</p>
+    {% for name, n in by_class %}<div class="flex justify-between py-1.5 border-b last:border-0 text-xs"><span class="text-slate-600">{{ name }}</span><span class="font-bold">{{ n }}</span></div>{% empty %}<p class="text-xs text-slate-400">Aucune donnée.</p>{% endfor %}
+  </div>
+  <div class="bg-white rounded-xl border p-4">
+    <p class="text-xs font-bold text-slate-800 mb-2">Par série (BAC)</p>
+    {% for name, n in by_series %}<div class="flex justify-between py-1.5 border-b last:border-0 text-xs"><span class="text-slate-600">{{ name }}</span><span class="font-bold">{{ n }}</span></div>{% empty %}<p class="text-xs text-slate-400">Aucune donnée.</p>{% endfor %}
   </div>
 </div>
 
-<div class="mt-5 bg-white rounded-xl border p-5">
-  <p class="text-sm font-bold text-slate-800 mb-3"><i class="fas fa-print text-rose-600"></i> Imprimer / exporter les listes</p>
+<div class="bg-white rounded-xl border p-5 mb-5">
+  <p class="text-sm font-bold text-slate-800 mb-3"><i class="fas fa-file-export text-blue-600"></i> Générer une liste</p>
   <div class="flex flex-wrap gap-2">
-    <a href="{% url 'examens:candidats_def' %}" class="px-4 py-2.5 rounded-xl bg-blue-600 text-white text-xs font-semibold">Liste DEF</a>
-    <a href="{% url 'examens:candidats_bac' %}" class="px-4 py-2.5 rounded-xl bg-indigo-600 text-white text-xs font-semibold">Liste BAC</a>
-    <a href="{% url 'examens:export' %}?format=pdf" class="px-4 py-2.5 rounded-xl bg-rose-600 text-white text-xs font-semibold"><i class="fas fa-file-pdf"></i> PDF</a>
-    <a href="{% url 'examens:export' %}?format=excel" class="px-4 py-2.5 rounded-xl bg-emerald-600 text-white text-xs font-semibold"><i class="fas fa-file-excel"></i> Excel</a>
+    {% for code, label in report_links %}
+    <div class="flex gap-1">
+      <a href="{% url 'examens:export' %}?report={{ code }}&format=pdf{% if q %}&q={{ q|urlencode }}{% endif %}{% if filter_type %}&type={{ filter_type }}{% endif %}{% if filter_session %}&session={{ filter_session }}{% endif %}{% if filter_classroom %}&classroom={{ filter_classroom }}{% endif %}{% if filter_series %}&series={{ filter_series }}{% endif %}"
+         class="px-3 py-2 rounded-xl bg-rose-50 text-rose-700 text-xs font-semibold">{{ label }} PDF</a>
+      <a href="{% url 'examens:export' %}?report={{ code }}&format=excel{% if q %}&q={{ q|urlencode }}{% endif %}{% if filter_type %}&type={{ filter_type }}{% endif %}{% if filter_session %}&session={{ filter_session }}{% endif %}{% if filter_classroom %}&classroom={{ filter_classroom }}{% endif %}{% if filter_series %}&series={{ filter_series }}{% endif %}"
+         class="px-3 py-2 rounded-xl bg-emerald-50 text-emerald-700 text-xs font-semibold">Excel</a>
+    </div>
+    {% endfor %}
+  </div>
+</div>
+
+<div class="bg-white rounded-xl border overflow-hidden">
+  <div class="overflow-x-auto">
+    <table class="w-full text-sm min-w-[780px]">
+      <thead><tr class="bg-slate-50 text-[10px] uppercase text-slate-500">
+        <th class="px-4 py-2 text-left">N° candidat</th><th class="px-4 py-2 text-left">N° officiel</th>
+        <th class="px-4 py-2 text-left">Candidat</th><th class="px-4 py-2 text-left">Classe</th>
+        <th class="px-4 py-2">Série</th><th class="px-4 py-2">Statut</th><th class="px-4 py-2">Pièces manquantes</th>
+        <th class="px-4 py-2 text-right">Fiche</th>
+      </tr></thead>
+      <tbody class="divide-y">
+        {% for c in rows %}<tr>
+          <td class="px-4 py-3 font-mono text-xs text-blue-700">{{ c.registration_number }}</td>
+          <td class="px-4 py-3 font-mono text-xs">{{ c.official_number|default:"—" }}</td>
+          <td class="px-4 py-3 font-semibold">{{ c.candidate_name }}</td>
+          <td class="px-4 py-3 text-xs">{{ c.classroom.name|default:"—" }}</td>
+          <td class="px-4 py-3 text-xs text-center">{{ c.get_series_display|default:"—" }}</td>
+          <td class="px-4 py-3 text-center text-xs">{{ c.get_registration_status_display }}</td>
+          <td class="px-4 py-3 text-center"><span class="px-2 py-0.5 rounded-lg text-[10px] font-bold {% if c.missing_count %}bg-rose-50 text-rose-700{% else %}bg-emerald-50 text-emerald-700{% endif %}">{{ c.missing_count }}</span></td>
+          <td class="px-4 py-3 text-right"><a href="{% url 'examens:candidate_fiche_pdf' c.pk %}" class="text-xs text-rose-600 hover:underline">PDF</a></td>
+        </tr>{% empty %}<tr><td colspan="8" class="py-10 text-center text-slate-400">Aucun candidat pour ces filtres.</td></tr>{% endfor %}
+      </tbody>
+    </table>
   </div>
 </div>
 {% endblock %}
