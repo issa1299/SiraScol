@@ -41,6 +41,16 @@ class SidebarActiveTests(TestCase):
         self.assertEqual(len(actives), 1)
         self.assertIn('Examens nationaux', html)
 
+    def test_assessment_types_template_comments_are_hidden(self):
+        user = User.objects.create_user(username='config_dir', password='x')
+        user.profile.role = 'directeur'
+        user.profile.save()
+        client = Client()
+        client.force_login(user)
+        html = client.get('/configuration/types-evaluation/').content.decode('utf8')
+        self.assertNotIn('MODAL —', html)
+        self.assertNotIn('{#', html)
+
 
 class ParentUsernameTests(TestCase):
     def test_new_parent_identifier_is_name_not_phone(self):
