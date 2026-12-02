@@ -17,7 +17,11 @@ from django.db import IntegrityError, transaction
 from django.utils.text import slugify
 
 from core.account_sync import _slug, ensure_user_for_parent
-from core.models import Establishment, Membership, Notification, SchoolSettings
+from core.membership_roles import (
+    add_role, backfill_membership_roles, create_membership, roles_for,
+    sync_membership_role,
+)
+from core.models import Establishment, Membership, MembershipRole, Notification, SchoolSettings
 from core.tenant_backfill import (
     backfill_legacy_establishment, find_historical_establishment,
     unbackfill_legacy_establishment,
@@ -130,6 +134,77 @@ class TenantSocleTests(TestCase):
         client = Client()
         client.force_login(superuser)
         self.assertEqual(client.get('/').status_code, 200)
+
+
+class MembershipRolesTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        cls.user = User.objects.create_user(username='roles_user', password='x')
+        cls.a = Establishment.objects.create(code='R-A', slug='roles-a', name='École A', status='actif')
+        cls.b = Establishment.objects.create(code='R-B', slug='roles-b', name='École B', status='actif')
+
+    def test_create_membership_sets_primary_role(self):
+        membership = create_membership(self.user, self.a, 'directeur')
+        self.assertEqual(membership.role, 'directeur')
+        self.assertEqual(roles_for(membership).count(), 1)
+        role = roles_for(membership).get()
+        self.assertEqual(role.role, 'directeur')
+        self.assertTrue(role.is_primary)
+
+    def test_add_secondary_role_keeps_membership_role_compatible(self):
+        membership = create_membership(self.user, self.a, 'directeur')
+        add_role(membership, 'enseignant')
+        self.assertEqual(roles_for(membership).count(), 2)
+        self.assertEqual(membership.role, 'directeur')
+        self.assertEqual(roles_for(membership).filter(is_primary=True).count(), 1)
+
+    def test_duplicate_role_is_rejected(self):
+        membership = create_membership(self.user, self.a, 'directeur')
+        with self.assertRaises(IntegrityError):
+            with transaction.atomic():
+                MembershipRole.objects.create(membership=membership, role='directeur')
+
+    def test_two_primary_roles_are_rejected(self):
+        membership = create_membership(self.user, self.a, 'directeur')
+        with self.assertRaises(IntegrityError):
+            with transaction.atomic():
+                MembershipRole.objects.create(
+                    membership=membership, role='enseignant', is_primary=True
+                )
+
+    def test_set_primary_role_synchronises_membership(self):
+        membership = create_membership(self.user, self.a, 'directeur')
+        from core.membership_roles import set_primary_role
+        set_primary_role(membership, 'secretaire')
+        membership.refresh_from_db()
+        self.assertEqual(membership.role, 'secretaire')
+        self.assertEqual(roles_for(membership).filter(is_primary=True).get().role, 'secretaire')
+        self.assertEqual(roles_for(membership).count(), 2)
+
+    def test_sync_repairs_legacy_role_change(self):
+        membership = create_membership(self.user, self.a, 'directeur')
+        membership.role = 'enseignant'
+        membership.save(update_fields=['role'])
+        sync_membership_role(membership)
+        self.assertEqual(roles_for(membership).filter(is_primary=True).get().role, 'enseignant')
+        self.assertEqual(roles_for(membership).filter(is_primary=True).count(), 1)
+
+    def test_roles_are_isolated_between_establishments(self):
+        m_a = create_membership(self.user, self.a, 'directeur')
+        m_b = create_membership(self.user, self.b, 'enseignant')
+        self.assertEqual({r.role for r in roles_for(m_a)}, {'directeur'})
+        self.assertEqual({r.role for r in roles_for(m_b)}, {'enseignant'})
+        self.assertEqual(m_a.role, 'directeur')
+        self.assertEqual(m_b.role, 'enseignant')
+
+    def test_backfill_creates_one_primary_role_per_membership(self):
+        membership = Membership.objects.create(user=self.user, establishment=self.a,
+                                                role='comptable')
+        self.assertEqual(roles_for(membership).count(), 0)
+        backfill_membership_roles(apps)
+        self.assertEqual(roles_for(membership).count(), 1)
+        self.assertTrue(roles_for(membership).get().is_primary)
+        self.assertEqual(membership.role, 'comptable')
 
 
 class TenantAwareHelpersTests(TestCase):

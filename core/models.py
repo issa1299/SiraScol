@@ -280,3 +280,33 @@ class Membership(models.Model):
 
     def has_permission(self, permission):
         return permission in (self.extra_permissions or [])
+
+
+class MembershipRole(models.Model):
+    """Responsabilité complémentaire dans une appartenance (03c-1b).
+
+    ``Membership.role`` reste le rôle principal pour la compatibilité avec
+    l'existant ; cette table permet d'ajouter plusieurs responsabilités dans
+    le même établissement sans dupliquer le compte utilisateur.
+    """
+    membership = models.ForeignKey(Membership, on_delete=models.CASCADE,
+                                    related_name='roles')
+    role = models.CharField(max_length=20, choices=Membership.ROLE_CHOICES)
+    is_primary = models.BooleanField(default=False, verbose_name='Rôle principal')
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name = 'Responsabilité d’appartenance'
+        verbose_name_plural = 'Responsabilités d’appartenance'
+        constraints = [
+            models.UniqueConstraint(fields=['membership', 'role'],
+                                    name='core_unique_membership_role'),
+            models.UniqueConstraint(
+                fields=['membership'], condition=models.Q(is_primary=True),
+                name='core_unique_primary_membership_role',
+            ),
+        ]
+        ordering = ['-is_primary', 'role']
+
+    def __str__(self):
+        return f'{self.membership} — {self.get_role_display()}'
