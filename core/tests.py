@@ -14,6 +14,7 @@ from core.account_sync import _slug, ensure_user_for_parent
 from core.models import Establishment, Membership
 from core.tenant_context import is_platform_admin
 from core.validators import validate_upload
+from students.models import Parent
 
 
 class UploadValidatorTests(TestCase):
@@ -142,6 +143,32 @@ class PrepareLegacyEstablishmentTests(TestCase):
         self.assertNotIn('legacy_super', text)
         self.assertIn('enseignant sans fiche liée', text)
         self.assertIn('Utilisateurs exclus', text)
+        self.assertEqual(Establishment.objects.count(), 0)
+        self.assertEqual(Membership.objects.count(), 0)
+
+
+class PrepareLegacyNoDuplicatesTests(TestCase):
+    def test_preview_lists_each_user_once(self):
+        for suffix in ('1', '2', '3'):
+            user = User.objects.create_user(username=f'bintou.bah{suffix}', password='x')
+            user.profile.role = 'parent'
+            user.profile.save()
+            Parent.objects.create(
+                user=user, first_name='Bintou', last_name='Bah',
+                phone=f'76 00 00 00 {suffix}',
+            )
+
+        output = StringIO()
+        call_command('prepare_legacy_establishment', stdout=output)
+        lines = [
+            line.strip()[2:].split(' → ')[0]
+            for line in output.getvalue().splitlines()
+            if line.strip().startswith('+ ')
+        ]
+        self.assertEqual(len(lines), 3)
+        self.assertEqual(len(set(lines)), 3)
+        for suffix in ('1', '2', '3'):
+            self.assertEqual(lines.count(f'bintou.bah{suffix}'), 1)
         self.assertEqual(Establishment.objects.count(), 0)
         self.assertEqual(Membership.objects.count(), 0)
 
