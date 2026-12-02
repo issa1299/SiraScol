@@ -1,0 +1,65 @@
+{% extends "base.html" %}
+{% block title %}Choisir un établissement{% endblock %}
+{% block content %}
+<div class="max-w-5xl mx-auto">
+  <div class="mb-6">
+    <h1 class="text-xl sm:text-2xl font-bold text-slate-800">
+      <i class="fas fa-school text-blue-600 mr-2"></i> Choisir un établissement
+    </h1>
+    <p class="text-xs text-slate-500 mt-1">
+      Sélectionnez l'espace dans lequel vous souhaitez travailler. Vous pourrez changer d'établissement à tout moment.
+    </p>
+    {% if platform_admin %}
+    <p class="mt-2 text-[11px] text-amber-700 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2">
+      <i class="fas fa-user-shield mr-1"></i> Vous êtes administrateur de la plateforme : ce rôle est distinct de celui de directeur d'établissement.
+    </p>
+    {% endif %}
+  </div>
+
+  {% if establishments %}
+  <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+    {% for item in establishments %}
+    {% with e=item.establishment %}
+    <div class="bg-white rounded-2xl border shadow-sm p-5 flex flex-col hover:border-blue-400 transition">
+      <div class="flex items-center gap-3 mb-3">
+        <div class="w-12 h-12 rounded-xl bg-blue-50 flex items-center justify-center overflow-hidden flex-shrink-0">
+          {% if e.logo %}<img src="{{ e.logo.url }}" alt="" class="w-full h-full object-contain">
+          {% else %}<i class="fas fa-school text-blue-600 text-lg"></i>{% endif %}
+        </div>
+        <div class="min-w-0">
+          <p class="font-bold text-slate-800 truncate">{{ e.name }}</p>
+          <p class="text-[11px] text-slate-400 truncate">{{ e.code }} · {{ e.get_establishment_type_display }}</p>
+        </div>
+      </div>
+      <div class="flex flex-wrap gap-1 mb-3">
+        <span class="px-2 py-0.5 rounded-lg bg-slate-100 text-slate-600 text-[10px]">{{ e.get_education_level_display }}</span>
+        <span class="px-2 py-0.5 rounded-lg bg-emerald-50 text-emerald-700 text-[10px]">{{ e.get_status_display }}</span>
+        <span class="px-2 py-0.5 rounded-lg bg-indigo-50 text-indigo-700 text-[10px]">{{ item.role }}</span>
+      </div>
+      {% if e.city or e.region %}<p class="text-[11px] text-slate-500 mb-3"><i class="fas fa-map-marker-alt mr-1"></i> {{ e.city }}{% if e.region %}, {{ e.region }}{% endif %}</p>{% endif %}
+      {% if current and current.pk == e.pk %}
+      <span class="mt-auto inline-block text-center px-4 py-2.5 rounded-xl bg-emerald-50 text-emerald-700 text-xs font-semibold">
+        <i class="fas fa-check-circle mr-1"></i> Espace actuel
+      </span>
+      {% else %}
+      <a href="{% url 'core:tenant_choose' e.pk %}"
+         class="mt-auto inline-block text-center px-4 py-2.5 min-h-[44px] rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold">
+        <i class="fas fa-arrow-right mr-1"></i> Accéder à cet établissement
+      </a>
+      {% endif %}
+    </div>
+    {% endwith %}
+    {% endfor %}
+  </div>
+  {% else %}
+  <div class="bg-white rounded-2xl border border-dashed p-10 text-center">
+    <i class="fas fa-school text-3xl text-slate-300 block mb-3"></i>
+    <p class="text-sm font-semibold text-slate-700">Aucun établissement accessible.</p>
+    <p class="text-xs text-slate-500 mt-1">Contactez l'administration de la plateforme.</p>
+    <form method="post" action="{% url 'accounts:logout' %}" class="mt-4">
+      {% csrf_token %}<button class="px-4 py-2.5 rounded-xl border text-xs">Se déconnecter</button>
+    </form>
+  </div>
+  {% endif %}
+</div>
+{% endblock %}

@@ -28,6 +28,51 @@ class ForcePasswordChangeMiddleware:
         return self.get_response(request)
 
 
+class TenantContextMiddleware:
+    """Résout l'établissement courant et protège les espaces scolaires.
+
+    Mission 02 : contexte et contrôle d'accès uniquement. Aucune donnée métier
+    n'est encore filtrée par tenant (mission 03).
+    """
+
+    EXEMPT_PREFIXES = (
+        '/accounts/', '/admin/', '/static/', '/media/', '/health',
+        '/etablissements/', '/configuration/plateforme/',
+    )
+
+    def __init__(self, get_response):
+        self.get_response = get_response
+
+    def __call__(self, request):
+        from core.models import Establishment
+        from core.tenant_context import (
+            clear_session, is_platform_admin, resolve_from_session, set_current_establishment,
+        )
+
+        request.tenant = None
+        request.membership = None
+        set_current_establishment(None)
+
+        has_establishments = Establishment.objects.exists()
+        if has_establishments and getattr(request.user, 'is_authenticated', False):
+            establishment, membership = resolve_from_session(request)
+            if establishment:
+                request.tenant = establishment
+                request.membership = membership
+                set_current_establishment(establishment)
+
+        path = request.path or '/'
+        if (has_establishments
+                and getattr(request.user, 'is_authenticated', False)
+                and not is_platform_admin(request.user)
+                and request.tenant is None
+                and not any(path.startswith(prefix) for prefix in self.EXEMPT_PREFIXES)):
+            clear_session(request)
+            return redirect('core:tenant_select')
+
+        return self.get_response(request)
+
+
 class MaintenanceModeMiddleware:
     """
     Si SchoolSettings.maintenance_mode est actif, toutes les pages

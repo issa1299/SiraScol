@@ -1,4 +1,5 @@
 from django.contrib.auth.models import User
+from django.core.validators import RegexValidator
 from django.db import models
 
 
@@ -169,3 +170,109 @@ class UserPermission(models.Model):
 
     def __str__(self):
         return f'{self.user.username} — {self.permission}'
+
+
+class Establishment(models.Model):
+    """Établissement scolaire — socle multi-établissements (mission 02)."""
+    TYPE_CHOICES = [
+        ('public', 'Public'),
+        ('prive', 'Privé'),
+    ]
+    LEVEL_CHOICES = [
+        ('maternelle', 'Maternelle'),
+        ('fondamental', 'Fondamental'),
+        ('secondaire', 'Secondaire'),
+        ('superieur', 'Supérieur'),
+        ('multiple', 'Plusieurs niveaux'),
+    ]
+    STATUS_CHOICES = [
+        ('en_attente', 'En attente'),
+        ('actif', 'Actif'),
+        ('suspendu', 'Suspendu'),
+        ('desactive', 'Désactivé'),
+    ]
+    subdomain_validator = RegexValidator(
+        regex=r'^[a-z0-9]+(?:-[a-z0-9]+)*$',
+        message='Identifiant technique : lettres minuscules, chiffres et tirets uniquement.',
+    )
+
+    code = models.CharField(max_length=50, unique=True, verbose_name='Code unique')
+    slug = models.SlugField(
+        max_length=80, unique=True, validators=[subdomain_validator],
+        verbose_name='Identifiant technique (sous-domaine)',
+        help_text='Ex. ecole-exemple — sera utilisé pour ecole-exemple.sirascol.com '
+                  '(sous-domaines non activés dans cette mission).',
+    )
+    name = models.CharField(max_length=200, verbose_name='Nom officiel')
+    short_name = models.CharField(max_length=80, blank=True, verbose_name='Nom abrégé')
+    establishment_type = models.CharField(max_length=10, choices=TYPE_CHOICES,
+                                          default='public', verbose_name='Type')
+    education_level = models.CharField(max_length=20, choices=LEVEL_CHOICES,
+                                       default='multiple', verbose_name='Niveau d’enseignement')
+    address = models.TextField(blank=True, verbose_name='Adresse')
+    city = models.CharField(max_length=100, blank=True, verbose_name='Ville')
+    region = models.CharField(max_length=100, blank=True, verbose_name='Région')
+    country = models.CharField(max_length=80, default='Mali', verbose_name='Pays')
+    phone = models.CharField(max_length=30, blank=True, verbose_name='Téléphone')
+    email = models.EmailField(blank=True, verbose_name='Adresse e-mail')
+    director_name = models.CharField(max_length=150, blank=True,
+                                     verbose_name='Nom du directeur')
+    logo = models.ImageField(upload_to='establishments/logos/', blank=True, null=True,
+                             verbose_name='Logo')
+    status = models.CharField(max_length=12, choices=STATUS_CHOICES,
+                              default='en_attente', verbose_name='Statut')
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = 'Établissement'
+        verbose_name_plural = 'Établissements'
+        ordering = ['name']
+
+    def __str__(self):
+        return self.short_name or self.name
+
+    @property
+    def is_accessible(self):
+        return self.status == 'actif'
+
+
+class Membership(models.Model):
+    """Appartenance d'un utilisateur à un établissement, avec son rôle local."""
+    ROLE_CHOICES = [
+        ('directeur', 'Directeur'),
+        ('secretaire', 'Secrétaire'),
+        ('comptable', 'Comptable'),
+        ('surveillant', 'Surveillant'),
+        ('enseignant', 'Enseignant'),
+        ('parent', 'Parent'),
+        ('eleve', 'Élève'),
+        ('admin', 'Administrateur (alias directeur)'),
+    ]
+
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='memberships')
+    establishment = models.ForeignKey(Establishment, on_delete=models.CASCADE,
+                                      related_name='memberships')
+    role = models.CharField(max_length=20, choices=ROLE_CHOICES)
+    is_active = models.BooleanField(default=True, verbose_name='Actif')
+    # Permissions propres à cette appartenance (non encore branchées sur can()
+    # dans cette mission : la réécriture des permissions est prévue en mission 06).
+    extra_permissions = models.JSONField(default=list, blank=True,
+                                         verbose_name='Permissions propres')
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = 'Appartenance'
+        verbose_name_plural = 'Appartenances'
+        constraints = [
+            models.UniqueConstraint(fields=['user', 'establishment'],
+                                    name='core_unique_membership'),
+        ]
+        ordering = ['establishment__name', 'user__username']
+
+    def __str__(self):
+        return f'{self.user.username} — {self.establishment} ({self.get_role_display()})'
+
+    def has_permission(self, permission):
+        return permission in (self.extra_permissions or [])

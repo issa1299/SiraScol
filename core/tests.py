@@ -6,8 +6,11 @@ from django.test import TestCase, Client
 from django.urls import reverse
 from django.contrib.auth.models import User
 from django.core.exceptions import ValidationError
+from django.db import IntegrityError, transaction
 
 from core.account_sync import _slug, ensure_user_for_parent
+from core.models import Establishment, Membership
+from core.tenant_context import is_platform_admin
 from core.validators import validate_upload
 
 
@@ -27,6 +30,93 @@ class UploadValidatorTests(TestCase):
 
     def test_accepts_valid_pdf(self):
         self.assertEqual(validate_upload(self._File('note.pdf', 1024)).name, 'note.pdf')
+
+
+class TenantSocleTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        cls.user = User.objects.create_user(username='tenant_user', password='x')
+        cls.user.profile.role = 'directeur'
+        cls.user.profile.save()
+        cls.e1 = Establishment.objects.create(
+            code='E1', slug='ecole-un', name='École Un', status='actif'
+        )
+        cls.e2 = Establishment.objects.create(
+            code='E2', slug='ecole-deux', name='École Deux', status='actif'
+        )
+        cls.suspended = Establishment.objects.create(
+            code='E3', slug='ecole-suspendue', name='École Suspendue', status='suspendu'
+        )
+
+    def setUp(self):
+        self.client = Client()
+        self.client.force_login(self.user)
+
+    def test_multiple_establishments_with_different_roles(self):
+        Membership.objects.create(user=self.user, establishment=self.e1, role='directeur')
+        Membership.objects.create(user=self.user, establishment=self.e2, role='enseignant')
+        self.assertEqual(self.user.memberships.count(), 2)
+        self.assertEqual(
+            set(self.user.memberships.values_list('role', flat=True)),
+            {'directeur', 'enseignant'},
+        )
+        html = self.client.get(reverse('core:tenant_select')).content.decode('utf8')
+        self.assertIn('École Un', html)
+        self.assertIn('École Deux', html)
+        self.assertIn('Directeur', html)
+        self.assertIn('Enseignant', html)
+
+    def test_duplicate_membership_rejected(self):
+        Membership.objects.create(user=self.user, establishment=self.e1, role='directeur')
+        with self.assertRaises(IntegrityError):
+            with transaction.atomic():
+                Membership.objects.create(user=self.user, establishment=self.e1,
+                                          role='secretaire')
+
+    def test_choose_allowed_refused_and_suspended(self):
+        Membership.objects.create(user=self.user, establishment=self.e1, role='directeur')
+        response = self.client.get(reverse('core:tenant_choose', args=[self.e1.pk]))
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(self.client.session['active_establishment_id'], self.e1.pk)
+
+        for establishment in (self.e2, self.suspended):
+            response = self.client.get(reverse('core:tenant_choose', args=[establishment.pk]))
+            self.assertEqual(response.status_code, 302)
+            self.assertEqual(self.client.session['active_establishment_id'], self.e1.pk)
+
+    def test_middleware_requires_tenant_then_allows(self):
+        Membership.objects.create(user=self.user, establishment=self.e1, role='directeur')
+        response = self.client.get('/')
+        self.assertEqual(response.status_code, 302)
+        self.assertIn(reverse('core:tenant_select'), response['Location'])
+        self.client.get(reverse('core:tenant_choose', args=[self.e1.pk]))
+        self.assertEqual(self.client.get('/').status_code, 200)
+
+    def test_single_membership_auto_redirect(self):
+        Membership.objects.create(user=self.user, establishment=self.e2, role='secretaire')
+        response = self.client.get(reverse('core:tenant_select'))
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(self.client.session['active_establishment_id'], self.e2.pk)
+
+    def test_platform_admin_distinct_from_director(self):
+        superuser = User.objects.create_superuser(username='platform_admin', password='x',
+                                                  email='admin@example.com')
+        self.assertTrue(is_platform_admin(superuser))
+        self.assertFalse(is_platform_admin(self.user))
+        self.assertEqual(Membership.objects.filter(user=superuser).count(), 0)
+        client = Client()
+        client.force_login(superuser)
+        self.assertEqual(client.get('/').status_code, 200)
+
+
+class LegacyNoTenantTests(TestCase):
+    def test_legacy_access_when_no_establishment_exists(self):
+        user = User.objects.create_user(username='legacy_user', password='x')
+        user.profile.role = 'directeur'
+        user.profile.save()
+        client = Client()
+        client.force_login(user)
+        self.assertEqual(client.get('/').status_code, 200)
 
 
 class SidebarActiveTests(TestCase):

@@ -3,11 +3,18 @@ from . import views
 from . import config_views
 from . import export_views
 from . import qr_view
+from . import tenant_views
 
 app_name = 'core'
 
 urlpatterns = [
     path('', views.dashboard, name='dashboard'),
+
+    # Socle multi-établissements (mission 02)
+    path('etablissements/choisir/', tenant_views.tenant_select,
+         name='tenant_select'),
+    path('etablissements/choisir/<int:pk>/', tenant_views.tenant_choose,
+         name='tenant_choose'),
     path('annee/', views.set_academic_year, name='set_year'),
     path('parametres/', views.school_settings, name='settings'),
     path('rapports/', views.reports_stats, name='reports'),
