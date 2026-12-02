@@ -4,6 +4,7 @@ from django.conf import settings
 from django.db import models
 
 from academics.models import AcademicYear, ClassRoom
+from core.models import Establishment
 from students.models import Student
 
 
@@ -18,6 +19,10 @@ class ExamSession(models.Model):
     ]
 
     type = models.CharField(max_length=5, choices=TYPE_CHOICES)
+    establishment = models.ForeignKey(
+        Establishment, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='exam_sessions', db_index=True, verbose_name='Établissement',
+    )
     academic_year = models.ForeignKey(AcademicYear, on_delete=models.CASCADE,
                                       related_name='exam_sessions')
     # `session` est conservé pour compatibilité ; `kind` est la typologie

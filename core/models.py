@@ -132,6 +132,10 @@ class Notification(models.Model):
         'auth.User', on_delete=models.CASCADE, related_name='notifications',
     )
     title = models.CharField(max_length=200, verbose_name='Titre')
+    establishment = models.ForeignKey(
+        'core.Establishment', on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='notifications', db_index=True, verbose_name='Établissement',
+    )
     message = models.TextField(blank=True, verbose_name='Message')
     category = models.CharField(
         max_length=20, choices=CATEGORY_CHOICES, default='info',

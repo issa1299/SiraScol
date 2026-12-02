@@ -1,4 +1,5 @@
 from django.db import models
+from core.models import Establishment
 from core.validators import validate_upload
 from django.contrib.auth.models import User
 from django.core.validators import MinValueValidator
@@ -32,6 +33,10 @@ class Teacher(models.Model):
 
     user = models.OneToOneField(
         User, on_delete=models.CASCADE, related_name='teacher', null=True, blank=True
+    )
+    establishment = models.ForeignKey(
+        Establishment, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='teachers', db_index=True, verbose_name='Établissement',
     )
     has_account = models.BooleanField(
         default=True, verbose_name='Compte de connexion',

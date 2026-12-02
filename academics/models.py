@@ -1,5 +1,7 @@
 from django.db import models
 
+from core.models import Establishment
+
 
 class AcademicYear(models.Model):
     """Année scolaire (ex: 2025-2026)"""
@@ -7,6 +9,11 @@ class AcademicYear(models.Model):
     start_date = models.DateField(verbose_name='Date de début', null=True, blank=True)
     end_date = models.DateField(verbose_name='Date de fin', null=True, blank=True)
     is_current = models.BooleanField(default=False, verbose_name='Année en cours')
+    establishment = models.ForeignKey(
+        Establishment, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='academic_years', db_index=True,
+        verbose_name='Établissement',
+    )
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:

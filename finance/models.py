@@ -1,4 +1,5 @@
 from django.db import models
+from core.models import Establishment
 from core.validators import validate_upload
 from django.core.validators import MinValueValidator
 from django.db.models import Sum
@@ -8,6 +9,10 @@ from academics.models import AcademicYear
 
 class FeeType(models.Model):
     name = models.CharField(max_length=100, unique=True, verbose_name='Nom')
+    establishment = models.ForeignKey(
+        Establishment, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='fee_types', db_index=True, verbose_name='Établissement',
+    )
     description = models.TextField(blank=True)
     default_amount = models.DecimalField(max_digits=10, decimal_places=2, default=0)
     is_active = models.BooleanField(default=True)

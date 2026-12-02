@@ -7,14 +7,24 @@ from django.test import TestCase, Client
 from django.urls import reverse
 from django.contrib.auth.models import User
 from django.core.exceptions import ValidationError
+from django.apps import apps
 from django.core.management import call_command
 from django.db import IntegrityError, transaction
+from django.utils.text import slugify
 
 from core.account_sync import _slug, ensure_user_for_parent
-from core.models import Establishment, Membership
+from core.models import Establishment, Membership, Notification, SchoolSettings
+from core.tenant_backfill import (
+    backfill_legacy_establishment, find_historical_establishment,
+    unbackfill_legacy_establishment,
+)
 from core.tenant_context import is_platform_admin
 from core.validators import validate_upload
-from students.models import Parent
+from academics.models import AcademicYear
+from examens.models import ExamSession
+from finance.models import FeeType
+from students.models import Parent, Student
+from teachers.models import Teacher
 
 
 class UploadValidatorTests(TestCase):
@@ -110,6 +120,108 @@ class TenantSocleTests(TestCase):
         client = Client()
         client.force_login(superuser)
         self.assertEqual(client.get('/').status_code, 200)
+
+
+class Tenant03aBackfillTests(TestCase):
+    SCHOOL_NAME = 'Lycée Backfill Test'
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.school = SchoolSettings.get_solo()
+        cls.school.name = cls.SCHOOL_NAME
+        cls.school.save()
+        cls.establishment = Establishment.objects.create(
+            code='BACKFILL-TEST', slug=slugify(cls.SCHOOL_NAME)[:80],
+            name=cls.SCHOOL_NAME, status='actif',
+        )
+        cls.user = User.objects.create_user(username='backfill_user', password='x')
+        cls.year = AcademicYear.objects.create(name='2020-2021 Backfill')
+        cls.student = Student.objects.create(
+            first_name='Elève', last_name='Test', gender='M',
+            enrollment_date='2020-09-01',
+        )
+        cls.parent = Parent.objects.create(
+            first_name='Parent', last_name='Test', phone='76 00 00 00 01'
+        )
+        cls.teacher = Teacher.objects.create(
+            matricule='BF-001', first_name='Prof', last_name='Test', gender='M'
+        )
+        cls.fee = FeeType.objects.create(name='Frais Backfill')
+        cls.session = ExamSession.objects.create(
+            type='def', academic_year=cls.year, date='2021-06-01'
+        )
+        cls.school_notification = Notification.objects.create(
+            user=cls.user, title='Note scolaire', category='note'
+        )
+        cls.platform_notification = Notification.objects.create(
+            user=cls.user, title='Maintenance plateforme', category='plateforme'
+        )
+        cls.models = (
+            cls.year, cls.student, cls.parent, cls.teacher,
+            cls.fee, cls.session, cls.school_notification,
+        )
+
+    def test_fk_fields_exist_on_all_seven_models(self):
+        from academics.models import AcademicYear
+        from examens.models import ExamSession
+        from finance.models import FeeType
+        from students.models import Parent, Student
+        from teachers.models import Teacher
+
+        for model in (AcademicYear, Student, Parent, Teacher, FeeType,
+                      ExamSession, Notification):
+            field = model._meta.get_field('establishment')
+            self.assertEqual(field.related_model, Establishment)
+            self.assertTrue(field.null)
+            self.assertTrue(field.blank)
+            self.assertTrue(field.db_index)
+
+    def test_historical_establishment_found_without_hardcoded_id(self):
+        found = find_historical_establishment(apps)
+        self.assertEqual(found.pk, self.establishment.pk)
+        self.establishment.delete()
+        with self.assertRaises(RuntimeError):
+            find_historical_establishment(apps)
+
+    def test_ambiguous_establishment_is_rejected(self):
+        Establishment.objects.create(
+            code='BACKFILL-AMBIGU', slug='autre-slug', name=self.SCHOOL_NAME
+        )
+        with self.assertRaises(RuntimeError):
+            find_historical_establishment(apps)
+
+    def test_backfill_attaches_business_data_and_preserves_counts(self):
+        before = [type(obj).objects.count() for obj in self.models]
+        backfill_legacy_establishment(apps)
+        for obj in self.models:
+            obj.refresh_from_db()
+            self.assertEqual(obj.establishment_id, self.establishment.pk)
+        self.platform_notification.refresh_from_db()
+        self.assertIsNone(self.platform_notification.establishment_id)
+        self.assertEqual([type(obj).objects.count() for obj in self.models], before)
+
+        # Idempotence : aucun doublon, aucun changement supplémentaire.
+        backfill_legacy_establishment(apps)
+        self.assertEqual([type(obj).objects.count() for obj in self.models], before)
+
+    def test_failed_backfill_leaves_no_partial_data(self):
+        Establishment.objects.create(
+            code='BACKFILL-AMBIGU2', slug='autre-slug-2', name=self.SCHOOL_NAME
+        )
+        with self.assertRaises(RuntimeError):
+            backfill_legacy_establishment(apps)
+        for obj in self.models:
+            obj.refresh_from_db()
+            self.assertIsNone(obj.establishment_id)
+
+    def test_reverse_backfill_keeps_all_rows(self):
+        backfill_legacy_establishment(apps)
+        before = [type(obj).objects.count() for obj in self.models]
+        unbackfill_legacy_establishment(apps)
+        for obj in self.models:
+            obj.refresh_from_db()
+            self.assertIsNone(obj.establishment_id)
+        self.assertEqual([type(obj).objects.count() for obj in self.models], before)
 
 
 class PrepareLegacyEstablishmentTests(TestCase):
