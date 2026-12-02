@@ -1,11 +1,13 @@
 # -*- coding: utf-8 -*-
 """Tests de sécurité et de configuration (régression)."""
 import re
+from io import StringIO
 
 from django.test import TestCase, Client
 from django.urls import reverse
 from django.contrib.auth.models import User
 from django.core.exceptions import ValidationError
+from django.core.management import call_command
 from django.db import IntegrityError, transaction
 
 from core.account_sync import _slug, ensure_user_for_parent
@@ -107,6 +109,41 @@ class TenantSocleTests(TestCase):
         client = Client()
         client.force_login(superuser)
         self.assertEqual(client.get('/').status_code, 200)
+
+
+class PrepareLegacyEstablishmentTests(TestCase):
+    def test_inactive_and_superusers_are_never_proposed(self):
+        active = User.objects.create_user(username='legacy_dir', password='x')
+        active.profile.role = 'directeur'
+        active.profile.save()
+
+        inactive = User.objects.create_user(username='legacy_off', password='x')
+        inactive.is_active = False
+        inactive.save()
+        inactive.profile.role = 'directeur'
+        inactive.profile.save()
+
+        superuser = User.objects.create_superuser(
+            username='legacy_super', password='x', email='super@example.com'
+        )
+        superuser.profile.role = 'directeur'
+        superuser.profile.save()
+
+        teacher = User.objects.create_user(username='legacy_teacher', password='x')
+        teacher.profile.role = 'enseignant'
+        teacher.profile.save()
+
+        output = StringIO()
+        call_command('prepare_legacy_establishment', stdout=output)
+        text = output.getvalue()
+
+        self.assertIn('legacy_dir → directeur', text)
+        self.assertNotIn('legacy_off', text)
+        self.assertNotIn('legacy_super', text)
+        self.assertIn('enseignant sans fiche liée', text)
+        self.assertIn('Utilisateurs exclus', text)
+        self.assertEqual(Establishment.objects.count(), 0)
+        self.assertEqual(Membership.objects.count(), 0)
 
 
 class LegacyNoTenantTests(TestCase):

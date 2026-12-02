@@ -45,10 +45,13 @@ class Command(BaseCommand):
             status='actif',
         )
 
+        excluded_ids = set(User.objects.filter(is_superuser=True).values_list('id', flat=True))
+        excluded_ids |= set(User.objects.filter(is_active=False).values_list('id', flat=True))
+
         roles = dict(Membership.ROLE_CHOICES)
         planned = []
         skipped = []
-        for user in User.objects.filter(is_superuser=False).select_related('profile'):
+        for user in User.objects.filter(is_superuser=False, is_active=True).select_related('profile'):
             role = getattr(getattr(user, 'profile', None), 'role', '') or ''
             if role == 'admin':
                 role = 'directeur'
@@ -67,6 +70,7 @@ class Command(BaseCommand):
             planned.append((user, role))
 
         self.stdout.write(f'Établissement : {name} ({code})')
+        self.stdout.write(f'Utilisateurs exclus (superutilisateurs ou désactivés) : {len(excluded_ids)}')
         self.stdout.write(f'Appartenances à créer : {len(planned)}')
         for user, role in planned:
             self.stdout.write(f'  + {user.username} → {role}')
