@@ -293,7 +293,7 @@ def _appreciation_from_avg(avg, out_of=20):
 
 @login_required
 def bulletin(request, student_id):
-    student = get_student_for_user(request.user, student_id)
+    student = get_student_for_user(request.user, student_id, getattr(request, 'tenant', None))
     from core.year_context import get_selected_year
     current_year = get_selected_year(request) or AcademicYear.objects.filter(is_current=True).first()
     period_id = request.GET.get('period')
@@ -364,9 +364,9 @@ def bulletin_list(request):
     )
     if current_year:
         qs = qs.filter(academic_year=current_year)
-    qs = filter_classrooms_for_user(request.user, qs)
+    qs = filter_classrooms_for_user(request.user, qs, getattr(request, 'tenant', None))
     if is_teacher:
-        qs = qs.filter(id__in=get_teacher_classrooms(request.user).values_list('id', flat=True))
+        qs = qs.filter(id__in=get_teacher_classrooms(request.user, getattr(request, 'tenant', None)).values_list('id', flat=True))
 
     # Group by cycle family
     primaire_classes = []
@@ -417,7 +417,7 @@ def bulletin_list(request):
         classroom = get_object_or_404(
             ClassRoom.objects.select_related('level__cycle'), pk=classroom_id
         )
-        if is_teacher and classroom.id not in get_teacher_classrooms(request.user).values_list('id', flat=True):
+        if is_teacher and classroom.id not in get_teacher_classrooms(request.user, getattr(request, 'tenant', None)).values_list('id', flat=True):
             from django.contrib import messages
             messages.error(request, "Classe hors de vos affectations.")
             return redirect('grades:bulletin_list')
@@ -495,7 +495,7 @@ def bulletin_pdf(request, student_id):
     """PDF d'un seul élève."""
     from .pdf_bulletin import render_bulletin_pdf
 
-    student = get_student_for_user(request.user, student_id)
+    student = get_student_for_user(request.user, student_id, getattr(request, 'tenant', None))
     current_year = get_selected_year(request) or AcademicYear.objects.filter(is_current=True).first()
     period_id = request.GET.get('period')
     period = get_object_or_404(Period, pk=period_id) if period_id else None
@@ -522,7 +522,7 @@ def bulletin_class_pdf(request):
     if not classroom_id:
         return HttpResponse('Classe requise', status=400)
 
-    classroom = get_object_or_404(filter_classrooms_for_user(request.user), pk=classroom_id)
+    classroom = get_object_or_404(filter_classrooms_for_user(request.user, getattr(request, 'tenant', None)), pk=classroom_id)
     current_year = get_selected_year(request) or AcademicYear.objects.filter(is_current=True).first()
     period = get_object_or_404(Period, pk=period_id) if period_id else None
 

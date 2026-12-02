@@ -360,7 +360,7 @@ def payment_receipt(request, pk):
         ),
         pk=pk
     )
-    get_student_for_user(request.user, payment.invoice.student_id)
+    get_student_for_user(request.user, payment.invoice.student_id, getattr(request, 'tenant', None))
     try:
         from core.models import SchoolSettings
         school = SchoolSettings.get_solo()

@@ -7,7 +7,11 @@ from django.test import TestCase, Client
 from django.urls import reverse
 from django.contrib.auth.models import User
 from django.core.exceptions import ValidationError
+from types import SimpleNamespace
+from unittest.mock import patch
+
 from django.apps import apps
+from django.core.exceptions import PermissionDenied
 from django.core.management import call_command
 from django.db import IntegrityError, transaction
 from django.utils.text import slugify
@@ -18,12 +22,18 @@ from core.tenant_backfill import (
     backfill_legacy_establishment, find_historical_establishment,
     unbackfill_legacy_establishment,
 )
+from core.permissions import (
+    get_linked_parent, get_linked_student, get_linked_teacher,
+    get_parent_students, get_teacher_classrooms,
+)
 from core.tenant_context import is_platform_admin
 from core.validators import validate_upload
-from academics.models import AcademicYear
+from academics.models import (
+    AcademicYear, ClassRoom, Cycle, Level, Subject, SubjectAssignment,
+)
 from examens.models import ExamSession
 from finance.models import FeeType
-from students.models import Parent, Student
+from students.models import Parent, ParentStudent, Student
 from teachers.models import Teacher
 
 
@@ -120,6 +130,133 @@ class TenantSocleTests(TestCase):
         client = Client()
         client.force_login(superuser)
         self.assertEqual(client.get('/').status_code, 200)
+
+
+class TenantAwareHelpersTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        cls.a = Establishment.objects.create(code='H-A', slug='ecole-a', name='École A', status='actif')
+        cls.b = Establishment.objects.create(code='H-B', slug='ecole-b', name='École B', status='actif')
+        cls.cycle = Cycle.objects.first() or Cycle.objects.create(
+            name='Test SaaS', code='test-saas', order=99
+        )
+        cls.level = Level.objects.filter(name='6ème année').first() or Level.objects.create(
+            name='6ème année', cycle=cls.cycle, order=6
+        )
+        cls.subject = Subject.objects.first() or Subject.objects.create(
+            name='Maths', code='MATH-AUDIT'
+        )
+        cls.year_a = AcademicYear.objects.create(name='2026-2027 A', establishment=cls.a)
+        cls.year_b = AcademicYear.objects.create(name='2026-2027 B', establishment=cls.b)
+        cls.user = User.objects.create_user(username='helper_user', password='x')
+        cls.user.profile.role = 'parent'
+        cls.user.profile.save()
+        cls.student_a = Student.objects.create(
+            first_name='A', last_name='Élève', gender='M',
+            enrollment_date='2026-09-01', establishment=cls.a,
+        )
+        cls.student_b = Student.objects.create(
+            first_name='B', last_name='Élève', gender='F',
+            enrollment_date='2026-09-01', establishment=cls.b,
+        )
+        cls.parent = Parent.objects.create(
+            user=cls.user, first_name='Parent', last_name='Test',
+            phone='76 00 00 00 10', establishment=cls.a,
+        )
+        ParentStudent.objects.create(parent=cls.parent, student=cls.student_a, is_primary=True)
+        ParentStudent.objects.create(parent=cls.parent, student=cls.student_b, is_primary=False)
+        cls.room_a = ClassRoom.objects.create(
+            name='6ème A', level=cls.level, academic_year=cls.year_a,
+        )
+        cls.room_b = ClassRoom.objects.create(
+            name='6ème B', level=cls.room_a.level, academic_year=cls.year_b,
+        )
+        cls.teacher_user = User.objects.create_user(username='teacher_helper', password='x')
+        cls.teacher = Teacher.objects.create(
+            user=cls.teacher_user, matricule='T-HELP', first_name='Prof',
+            last_name='Test', gender='M', establishment=cls.a,
+        )
+        SubjectAssignment.objects.create(
+            teacher=cls.teacher, subject=cls.subject,
+            classroom=cls.room_a, hours_per_week=2,
+        )
+        SubjectAssignment.objects.create(
+            teacher=cls.teacher, subject=cls.subject,
+            classroom=cls.room_b, hours_per_week=2,
+        )
+
+    def test_linked_profiles_are_strictly_tenant_scoped(self):
+        self.assertEqual(get_linked_parent(self.user, self.a), self.parent)
+        self.assertIsNone(get_linked_parent(self.user, self.b))
+        self.assertIsNone(get_linked_student(self.user, self.a))
+        self.assertEqual(get_linked_teacher(self.teacher_user, self.a), self.teacher)
+        self.assertIsNone(get_linked_teacher(self.teacher_user, self.b))
+
+    def test_single_fiche_keeps_legacy_behaviour(self):
+        self.assertEqual(get_linked_parent(self.user), self.parent)
+        self.assertEqual(get_linked_teacher(self.teacher_user), self.teacher)
+
+    def test_ambiguous_call_without_establishment_is_refused(self):
+        fake_rows = [SimpleNamespace(pk=1), SimpleNamespace(pk=2)]
+
+        class FakeManager:
+            def filter(self, **kwargs):
+                return self
+
+            def __iter__(self):
+                return iter(fake_rows)
+
+            def __getitem__(self, item):
+                return fake_rows[item]
+
+            def first(self):
+                return fake_rows[0]
+
+        fake_model = SimpleNamespace(objects=FakeManager())
+        with patch('core.permissions._profile_model', return_value=fake_model):
+            with self.assertRaises(PermissionDenied):
+                get_linked_parent(self.user)
+
+    def test_two_profiles_for_same_user_resolve_by_establishment(self):
+        est_a, est_b = self.a, self.b
+        a = SimpleNamespace(pk='A')
+        b = SimpleNamespace(pk='B')
+
+        class FakeManager:
+            def filter(self, user=None, establishment=None):
+                self.establishment = establishment
+                return self
+
+            def first(self):
+                return a if self.establishment == est_a else b if self.establishment == est_b else None
+
+        fake_model = SimpleNamespace(objects=FakeManager())
+        with patch('core.permissions._profile_model', return_value=fake_model):
+            self.assertIs(get_linked_student(self.user, self.a), a)
+            self.assertIs(get_linked_student(self.user, self.b), b)
+            self.assertIsNone(get_linked_student(self.user, Establishment.objects.create(
+                code='H-C', slug='ecole-c', name='École C', status='actif'
+            )))
+
+    def test_parent_students_and_teacher_classrooms_are_filtered(self):
+        ids_a = set(get_parent_students(self.user, self.a).values_list('id', flat=True))
+        self.assertIn(self.student_a.pk, ids_a)
+        self.assertNotIn(self.student_b.pk, ids_a)
+        self.assertEqual(set(get_parent_students(self.user, self.b).values_list('id', flat=True)), set())
+
+        secretaire = User.objects.create_user(username='secretary_helper', password='x')
+        secretaire.profile.role = 'secretaire'
+        secretaire.profile.save()
+        from core.access import filter_students_for_user
+        ids_b = set(filter_students_for_user(secretaire, None, self.b).values_list('id', flat=True))
+        self.assertIn(self.student_b.pk, ids_b)
+        self.assertNotIn(self.student_a.pk, ids_b)
+
+        rooms_a = set(get_teacher_classrooms(self.teacher_user, self.a).values_list('id', flat=True))
+        rooms_b = set(get_teacher_classrooms(self.teacher_user, self.b).values_list('id', flat=True))
+        self.assertIn(self.room_a.pk, rooms_a)
+        self.assertNotIn(self.room_b.pk, rooms_a)
+        self.assertEqual(rooms_b, set())
 
 
 class Tenant03aBackfillTests(TestCase):

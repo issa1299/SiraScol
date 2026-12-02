@@ -25,7 +25,7 @@ def _teacher_or_403(request, pk):
     """Enseignant : uniquement sa propre fiche. RH : tout le monde."""
     role = get_role(request.user)
     if role == 'enseignant' and not request.user.is_superuser:
-        me = get_linked_teacher(request.user)
+        me = get_linked_teacher(request.user, getattr(request, 'tenant', None))
         if not me or me.pk != pk:
             from django.contrib import messages
             from django.shortcuts import redirect
@@ -63,7 +63,7 @@ def _staff_stats():
 def personnel_dashboard(request):
     if not can(request.user, 'personnel.dashboard'):
         if get_role(request.user) == 'enseignant':
-            me = get_linked_teacher(request.user)
+            me = get_linked_teacher(request.user, getattr(request, 'tenant', None))
             if me:
                 return redirect('teachers:detail', pk=me.pk)
         messages.error(request, 'Accès refusé pour votre rôle.')
@@ -88,7 +88,7 @@ def teacher_list(request):
     if not can(request.user, 'personnel.list'):
         # Enseignant → sa fiche
         if get_role(request.user) == 'enseignant':
-            me = get_linked_teacher(request.user)
+            me = get_linked_teacher(request.user, getattr(request, 'tenant', None))
             if me:
                 return redirect('teachers:detail', pk=me.pk)
         messages.error(request, 'Accès refusé pour votre rôle.')

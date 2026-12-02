@@ -335,8 +335,8 @@ def _dashboard_secretaire(request, year, school, today):
 def _dashboard_teacher(request, year, school, today):
     from core.permissions import get_linked_teacher, get_teacher_classrooms
     from academics.models import SubjectAssignment
-    teacher = get_linked_teacher(request.user)
-    classrooms = get_teacher_classrooms(request.user)
+    teacher = get_linked_teacher(request.user, getattr(request, 'tenant', None))
+    classrooms = get_teacher_classrooms(request.user, getattr(request, 'tenant', None))
     if year:
         classrooms = classrooms.filter(academic_year=year)
     assignments = SubjectAssignment.objects.filter(teacher=teacher).select_related(
@@ -361,8 +361,8 @@ def _dashboard_teacher(request, year, school, today):
 
 def _dashboard_parent(request, year, school, today):
     from core.permissions import get_linked_parent, get_parent_students
-    parent = get_linked_parent(request.user)
-    children = get_parent_students(request.user)
+    parent = get_linked_parent(request.user, getattr(request, 'tenant', None))
+    children = get_parent_students(request.user, getattr(request, 'tenant', None))
     child_rows = []
     for st in children:
         enr = None
@@ -397,7 +397,7 @@ def _dashboard_parent(request, year, school, today):
 
 def _dashboard_student(request, year, school, today):
     from core.permissions import get_linked_student
-    student = get_linked_student(request.user)
+    student = get_linked_student(request.user, getattr(request, 'tenant', None))
     enr = None
     if student and year:
         enr = Enrollment.objects.filter(

@@ -380,7 +380,7 @@ def messagerie(request):
             messages.error(request, 'Destinataire, objet et message sont obligatoires.')
         return redirect('comptabilite:messagerie')
     return render(request, 'comptabilite/messagerie.html', {
-        'conversations': qs[:60], 'contacts': allowed_recipients(request.user),
+        'conversations': qs[:60], 'contacts': allowed_recipients(request.user, getattr(request, 'tenant', None)),
         'section': 'messages',
     })
 

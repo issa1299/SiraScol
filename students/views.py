@@ -136,7 +136,7 @@ def student_list(request):
     year = get_selected_year(request)
     role = get_role(request.user)
     # Filtrage serveur selon le rôle (parent / enseignant / élève / staff)
-    qs = filter_students_for_user(request.user).order_by('last_name', 'first_name')
+    qs = filter_students_for_user(request.user, getattr(request, 'tenant', None)).order_by('last_name', 'first_name')
 
     # Année de travail : uniquement les élèves inscrits cette année
     if year:
@@ -255,7 +255,7 @@ def student_list(request):
 @permission_required('students.view')
 def student_detail(request, pk):
     # Anti-contournement URL : parent/élève/enseignant ne voient que leurs élèves
-    student = get_student_for_user(request.user, pk)
+    student = get_student_for_user(request.user, pk, getattr(request, 'tenant', None))
     enrollments = student.enrollments.select_related('classroom', 'academic_year').order_by('-academic_year__start_date')
     parents = student.parents.select_related('parent').all()
     recent_grades = student.grades.select_related('assessment__subject', 'assessment').order_by('-assessment__date')[:15]
@@ -307,7 +307,7 @@ def student_payment_installment(request, pk):
     from finance.models import Invoice, Payment
     from decimal import InvalidOperation
 
-    student = get_student_for_user(request.user, pk)
+    student = get_student_for_user(request.user, pk, getattr(request, 'tenant', None))
     invoice = get_object_or_404(
         Invoice, pk=request.POST.get('invoice_id'), student=student
     )
@@ -463,7 +463,7 @@ def student_create(request):
 @login_required
 @permission_required('students.edit')
 def student_edit(request, pk):
-    student = get_student_for_user(request.user, pk)
+    student = get_student_for_user(request.user, pk, getattr(request, 'tenant', None))
     if request.method == 'POST':
         form = StudentForm(request.POST, request.FILES, instance=student)
         if form.is_valid():
@@ -501,7 +501,7 @@ def _get_school():
 def student_qr(request, pk):
     """QR de pointage élève — généré localement, format STU:<matricule>."""
     from core.qr import badge_payload
-    student = get_student_for_user(request.user, pk)
+    student = get_student_for_user(request.user, pk, getattr(request, 'tenant', None))
     code = badge_payload('eleve', student.matricule or student.pk)
     ctx = {
         'student': student,
@@ -516,7 +516,7 @@ def student_qr(request, pk):
 def student_card(request, pk):
     """Carte scolaire élève — page autonome prête à imprimer."""
     from core.badge import build_badge_context
-    student = get_student_for_user(request.user, pk)
+    student = get_student_for_user(request.user, pk, getattr(request, 'tenant', None))
     school = _get_school()
     badge = build_badge_context(
         student, 'eleve', school, student.current_enrollment(),
@@ -537,7 +537,7 @@ def student_card_pdf(request, pk):
     from core.badge import build_badge_context, title_words
     from core.badge_pdf import render_badge_pdf
 
-    student = get_student_for_user(request.user, pk)
+    student = get_student_for_user(request.user, pk, getattr(request, 'tenant', None))
     school = _get_school()
     badge = build_badge_context(
         student, 'eleve', school, student.current_enrollment(),
@@ -557,7 +557,7 @@ def student_card_image(request, pk):
     from core.badge import build_badge_context
     from students.card_mali import render_badge_png, render_badge_verso_png, render_badge_both_png
 
-    student = get_student_for_user(request.user, pk)
+    student = get_student_for_user(request.user, pk, getattr(request, 'tenant', None))
     school = _get_school()
     badge = build_badge_context(
         student, 'eleve', school, student.current_enrollment(),
@@ -581,7 +581,7 @@ def student_card_image(request, pk):
 def student_card_preview(request, pk):
     """Aperçu de la carte élève dans une modale."""
     from core.badge import build_badge_context
-    student = get_student_for_user(request.user, pk)
+    student = get_student_for_user(request.user, pk, getattr(request, 'tenant', None))
     school = _get_school()
     badge = build_badge_context(
         student, 'eleve', school, student.current_enrollment(),
@@ -818,7 +818,7 @@ def student_import(request):
     classrooms = ClassRoom.objects.select_related('level', 'level__cycle').filter(
         academic_year=selected_year
     ).order_by('level__cycle__order', 'level__order', 'name')
-    classrooms = filter_classrooms_for_user(request.user, classrooms)
+    classrooms = filter_classrooms_for_user(request.user, classrooms, getattr(request, 'tenant', None))
 
     selected_classroom = None
     class_id = request.POST.get('classroom') or request.GET.get('classroom', '')

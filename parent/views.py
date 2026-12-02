@@ -35,8 +35,8 @@ def _first_year():
 
 
 def _base(request):
-    parent = get_linked_parent(request.user)
-    children = list(get_parent_students(request.user).select_related('user').order_by('last_name', 'first_name'))
+    parent = get_linked_parent(request.user, getattr(request, 'tenant', None))
+    children = list(get_parent_students(request.user, getattr(request, 'tenant', None)).select_related('user').order_by('last_name', 'first_name'))
     child_id = request.GET.get('enfant') or ''
     child = None
     if child_id:
@@ -291,7 +291,7 @@ def communication(request):
         'parent': ctx['parent'], 'children': ctx['children'], 'child': child,
         'year': ctx['year'], 'announcements': _announcements_for(ctx['children']),
         'conversations': conversations, 'teachers': teachers,
-        'contacts': allowed_recipients(request.user),
+        'contacts': allowed_recipients(request.user, getattr(request, 'tenant', None)),
         'appointments': appointments, 'section': 'communication',
     })
 

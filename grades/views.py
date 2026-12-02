@@ -21,7 +21,7 @@ from academics.models import ClassRoom, Subject, AcademicYear
 from students.models import Enrollment, Student
 
 
-def _teacher_can_classroom(user, classroom):
+def _teacher_can_classroom(user, classroom, establishment=None):
     """Seuls les utilisateurs autorisés à saisir des notes peuvent modifier une classe.
 
     Les enseignants sont en plus limités à leurs propres affectations. Les
@@ -33,7 +33,7 @@ def _teacher_can_classroom(user, classroom):
         return True
     if get_role(user) != 'enseignant':
         return False
-    ids = set(get_teacher_classrooms(user).values_list('id', flat=True))
+    ids = set(get_teacher_classrooms(user, establishment).values_list('id', flat=True))
     return classroom.id in ids
 
 
@@ -83,9 +83,9 @@ def grades_classes(request):
 
     role = get_role(request.user)
     if role == 'enseignant' and not request.user.is_superuser:
-        qs = qs.filter(id__in=get_teacher_classrooms(request.user).values_list('id', flat=True))
+        qs = qs.filter(id__in=get_teacher_classrooms(request.user, getattr(request, 'tenant', None)).values_list('id', flat=True))
     elif role == 'parent':
-        child_ids = get_parent_students(request.user).values_list('id', flat=True)
+        child_ids = get_parent_students(request.user, getattr(request, 'tenant', None)).values_list('id', flat=True)
         class_ids = Enrollment.objects.filter(
             student_id__in=child_ids, is_active=True
         ).values_list('classroom_id', flat=True)
@@ -130,7 +130,7 @@ def grades_classes(request):
         classroom = get_object_or_404(
             ClassRoom.objects.select_related('level__cycle'), pk=classroom_id
         )
-        if not _teacher_can_classroom(request.user, classroom):
+        if not _teacher_can_classroom(request.user, classroom, getattr(request, 'tenant', None)):
             return _deny_classroom(request)
         from django.urls import reverse
         return redirect(reverse('grades:saisie_classe') + f'?classroom={classroom.id}')
@@ -190,7 +190,7 @@ def saisie_classe(request):
         ClassRoom.objects.select_related('level__cycle', 'academic_year'),
         pk=classroom_id,
     )
-    if not _teacher_can_classroom(request.user, classroom):
+    if not _teacher_can_classroom(request.user, classroom, getattr(request, 'tenant', None)):
         return _deny_classroom(request)
 
     is_primary = level_is_primary(classroom.level)
@@ -293,7 +293,7 @@ def saisie_classe(request):
 
     # Enseignant : seulement ses matières affectées
     role = get_role(request.user)
-    teacher = get_linked_teacher(request.user)
+    teacher = get_linked_teacher(request.user, getattr(request, 'tenant', None))
     if role == 'enseignant' and teacher and not request.user.is_superuser:
         allowed_ids = set(
             SubjectAssignment.objects.filter(
@@ -544,7 +544,7 @@ def saisie_eleve(request):
         return redirect('grades:classes')
 
     classroom = get_object_or_404(ClassRoom.objects.select_related('level__cycle'), pk=classroom_id)
-    if not _teacher_can_classroom(request.user, classroom):
+    if not _teacher_can_classroom(request.user, classroom, getattr(request, 'tenant', None)):
         return _deny_classroom(request)
     student = get_object_or_404(
         Student,
@@ -754,7 +754,7 @@ def class_assessments(request, classroom_id):
         ClassRoom.objects.select_related('level__cycle', 'academic_year'),
         pk=classroom_id,
     )
-    if not _teacher_can_classroom(request.user, classroom):
+    if not _teacher_can_classroom(request.user, classroom, getattr(request, 'tenant', None)):
         return _deny_classroom(request)
     is_primary = level_is_primary(classroom.level)
     assessments = (
@@ -843,7 +843,7 @@ def grade_entry(request, pk):
         ),
         pk=pk,
     )
-    if not _teacher_can_classroom(request.user, assessment.classroom):
+    if not _teacher_can_classroom(request.user, assessment.classroom, getattr(request, 'tenant', None)):
         return _deny_classroom(request)
     if (
         get_role(request.user) == 'enseignant'
@@ -989,9 +989,9 @@ def _cotes_classrooms(request, year=None):
         qs = qs.filter(academic_year=year)
     role = get_role(request.user)
     if role == 'enseignant' and not request.user.is_superuser:
-        qs = qs.filter(id__in=get_teacher_classrooms(request.user).values_list('id', flat=True))
+        qs = qs.filter(id__in=get_teacher_classrooms(request.user, getattr(request, 'tenant', None)).values_list('id', flat=True))
     elif role == 'parent':
-        child_ids = get_parent_students(request.user).values_list('id', flat=True)
+        child_ids = get_parent_students(request.user, getattr(request, 'tenant', None)).values_list('id', flat=True)
         class_ids = Enrollment.objects.filter(
             student_id__in=child_ids, is_active=True
         ).values_list('classroom_id', flat=True)

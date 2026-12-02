@@ -369,7 +369,7 @@ def annonces(request):
     incoming = Message.objects.filter(recipient=request.user).order_by('-sent_at')[:30]
     return render(request, 'secretariat/annonces.html', {
         'announcements': qs, 'messages': incoming,
-        'contacts': allowed_recipients(request.user), 'section': 'annonces',
+        'contacts': allowed_recipients(request.user, getattr(request, 'tenant', None)), 'section': 'annonces',
     })
 
 

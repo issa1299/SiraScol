@@ -34,7 +34,7 @@ from .models import Homework, HomeworkCompletion
 
 def _base_context(request):
     """Élève lié, année affichée et inscription courante."""
-    student = get_linked_student(request.user)
+    student = get_linked_student(request.user, getattr(request, 'tenant', None))
     year = get_selected_year(request) or AcademicYear.objects.filter(is_current=True).first()
     enrollment = None
     if student:
@@ -266,7 +266,7 @@ def emploi_du_temps(request):
     classroom = enrollment.classroom if enrollment else None
     classroom_id = request.GET.get('classroom', '')
     if classroom_id:
-        allowed = filter_classrooms_for_user(request.user)
+        allowed = filter_classrooms_for_user(request.user, getattr(request, 'tenant', None))
         classroom = allowed.filter(pk=classroom_id).first() or classroom
 
     ensure_default_slots()
@@ -491,7 +491,7 @@ def messagerie(request):
     return render(request, 'eleve/messagerie.html', {
         'conversations': qs[:60],
         'unread': qs.filter(recipient=request.user, is_read=False).count(),
-        'contacts': allowed_recipients(request.user),
+        'contacts': allowed_recipients(request.user, getattr(request, 'tenant', None)),
         'section': 'messages',
     })
 
@@ -517,16 +517,16 @@ def informations(request):
 
 # ── Saisie des devoirs (enseignants / direction) ────────────────────────────
 
-def _manageable_classrooms(user):
+def _manageable_classrooms(user, establishment=None):
     if get_role(user) == 'enseignant' and not user.is_superuser:
-        return get_teacher_classrooms(user)
+        return get_teacher_classrooms(user, establishment)
     from academics.models import ClassRoom
     return ClassRoom.objects.all()
 
 
 @role_required('enseignant')
 def teacher_homework(request):
-    classrooms = _manageable_classrooms(request.user)
+    classrooms = _manageable_classrooms(request.user, getattr(request, 'tenant', None))
     qs = (
         Homework.objects
         .filter(classroom__in=classrooms)
@@ -545,11 +545,11 @@ def teacher_homework_form(request, pk=None):
     instance = None
     if pk:
         instance = get_object_or_404(Homework, pk=pk)
-        if not _manageable_classrooms(request.user).filter(pk=instance.classroom_id).exists():
+        if not _manageable_classrooms(request.user, getattr(request, 'tenant', None)).filter(pk=instance.classroom_id).exists():
             messages.error(request, "Ce devoir n'est pas dans vos classes.")
             return redirect('eleve:teacher_homework')
 
-    manageable = _manageable_classrooms(request.user)
+    manageable = _manageable_classrooms(request.user, getattr(request, 'tenant', None))
 
     if request.method == 'POST':
         form = HomeworkForm(request.POST, request.FILES, instance=instance)
@@ -557,7 +557,7 @@ def teacher_homework_form(request, pk=None):
         if form.is_valid():
             hw = form.save(commit=False)
             if not hw.teacher_id:
-                hw.teacher = get_linked_teacher(request.user)
+                hw.teacher = get_linked_teacher(request.user, getattr(request, 'tenant', None))
             hw.save()
             messages.success(request, 'Devoir enregistré.')
             if request.headers.get('X-Requested-With') == 'XMLHttpRequest' or request.GET.get('modal') == '1':
@@ -584,7 +584,7 @@ def teacher_homework_form(request, pk=None):
 @require_POST
 def teacher_homework_delete(request, pk):
     instance = get_object_or_404(Homework, pk=pk)
-    if not _manageable_classrooms(request.user).filter(pk=instance.classroom_id).exists():
+    if not _manageable_classrooms(request.user, getattr(request, 'tenant', None)).filter(pk=instance.classroom_id).exists():
         messages.error(request, "Ce devoir n'est pas dans vos classes.")
         return redirect('eleve:teacher_homework')
     instance.delete()

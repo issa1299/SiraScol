@@ -14,7 +14,7 @@ from students.models import Enrollment
 
 def _require_teacher(request):
     role = get_role(request.user)
-    teacher = get_linked_teacher(request.user)
+    teacher = get_linked_teacher(request.user, getattr(request, 'tenant', None))
     if request.user.is_superuser:
         return teacher
     if role != 'enseignant' and not teacher:
@@ -36,7 +36,7 @@ def portal_classes(request):
     """Liste des classes affectées + matières."""
     teacher = _require_teacher(request)
     year = get_selected_year(request)
-    classrooms = get_teacher_classrooms(request.user)
+    classrooms = get_teacher_classrooms(request.user, getattr(request, 'tenant', None))
     if year:
         classrooms = classrooms.filter(academic_year=year)
     classrooms = classrooms.select_related('level', 'level__cycle').annotate(
@@ -74,7 +74,7 @@ def portal_class(request, classroom_id):
     """Détail d'une classe : élèves + actions notes / appel."""
     teacher = _require_teacher(request)
     year = get_selected_year(request)
-    classrooms = get_teacher_classrooms(request.user)
+    classrooms = get_teacher_classrooms(request.user, getattr(request, 'tenant', None))
     classroom = get_object_or_404(
         classrooms.select_related('level', 'level__cycle'), pk=classroom_id
     )

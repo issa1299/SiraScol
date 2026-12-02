@@ -378,53 +378,72 @@ def permission_required(permission):
     return decorator
 
 
-# ── Liens profil métier ──────────────────────────────────────────────────────
+# ── Liens profil métier (tenant-aware) ───────────────────────────────────────
 
-def get_linked_teacher(user):
-    if not user or not user.is_authenticated:
+def _profile_model(app_label, model_name):
+    """Point de patch pour les tests : résout un modèle métier."""
+    from django.apps import apps
+    return apps.get_model(app_label, model_name)
+
+
+def _linked_profile(user, app_label, model_name, establishment):
+    """Récupère l'unique fiche métier du User pour l'établissement demandé.
+
+    Règles de sécurité :
+    - avec établissement : filtre strict, aucun fallback vers une autre fiche ;
+    - sans établissement : comportement historique uniquement si la fiche est
+      unique (non ambiguë) ; sinon refus explicite.
+    """
+    if not user or not getattr(user, 'is_authenticated', False):
         return None
-    try:
-        return user.teacher
-    except Exception:
-        from teachers.models import Teacher
-        return Teacher.objects.filter(user=user).first()
-
-
-def get_linked_parent(user):
-    if not user or not user.is_authenticated:
+    model = _profile_model(app_label, model_name)
+    if establishment is not None:
+        return model.objects.filter(user=user, establishment=establishment).first()
+    rows = list(model.objects.filter(user=user)[:2])
+    if len(rows) == 0:
         return None
-    try:
-        return user.parent_profile
-    except Exception:
-        return None
+    if len(rows) > 1:
+        from django.core.exceptions import PermissionDenied
+        raise PermissionDenied(
+            f'Fiche {model_name} ambiguë : précisez l’établissement actif.'
+        )
+    return rows[0]
 
 
-def get_linked_student(user):
-    if not user or not user.is_authenticated:
-        return None
-    try:
-        return user.student
-    except Exception:
-        from students.models import Student
-        return Student.objects.filter(user=user).first()
+def get_linked_teacher(user, establishment=None):
+    return _linked_profile(user, 'teachers', 'Teacher', establishment)
 
 
-def get_parent_students(user):
-    """QuerySet des élèves liés au parent connecté."""
+def get_linked_parent(user, establishment=None):
+    return _linked_profile(user, 'students', 'Parent', establishment)
+
+
+def get_linked_student(user, establishment=None):
+    return _linked_profile(user, 'students', 'Student', establishment)
+
+
+def get_parent_students(user, establishment=None):
+    """QuerySet des élèves liés au parent connecté, limités au tenant."""
     from students.models import Student, ParentStudent
-    parent = get_linked_parent(user)
+    parent = get_linked_parent(user, establishment)
     if not parent:
         return Student.objects.none()
     ids = ParentStudent.objects.filter(parent=parent).values_list('student_id', flat=True)
-    return Student.objects.filter(id__in=ids)
+    qs = Student.objects.filter(id__in=ids)
+    if establishment is not None:
+        qs = qs.filter(establishment=establishment)
+    return qs
 
 
-def get_teacher_classrooms(user):
-    """Classes de l'enseignant (affectation matières + titulaire)."""
+def get_teacher_classrooms(user, establishment=None):
+    """Classes de l'enseignant (affectation matières + titulaire), limitées au tenant."""
     from academics.models import ClassRoom, SubjectAssignment
-    teacher = get_linked_teacher(user)
+    teacher = get_linked_teacher(user, establishment)
     if not teacher:
         return ClassRoom.objects.none()
     ids = set(SubjectAssignment.objects.filter(teacher=teacher).values_list('classroom_id', flat=True))
     ids |= set(ClassRoom.objects.filter(main_teacher=teacher).values_list('id', flat=True))
-    return ClassRoom.objects.filter(id__in=ids)
+    qs = ClassRoom.objects.filter(id__in=ids)
+    if establishment is not None:
+        qs = qs.filter(academic_year__establishment=establishment)
+    return qs

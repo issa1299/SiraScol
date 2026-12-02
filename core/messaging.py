@@ -7,7 +7,9 @@ Toute création de Message passe par `can_message()`, quelle que soit l'interfac
 
 from django.contrib.auth.models import User
 
-from core.permissions import get_role, get_linked_teacher, get_linked_parent, get_parent_students
+from core.permissions import (
+    get_role, get_linked_teacher, get_linked_parent, get_linked_student, get_parent_students,
+)
 from students.models import Enrollment, ParentStudent
 
 
@@ -23,8 +25,8 @@ ROLE_RULES = {
 }
 
 
-def _teacher_student_ids(user):
-    teacher = get_linked_teacher(user)
+def _teacher_student_ids(user, establishment=None):
+    teacher = get_linked_teacher(user, establishment)
     if not teacher:
         return set()
     from academics.models import SubjectAssignment, ClassRoom
@@ -82,7 +84,7 @@ def _parent_user_ids(student_ids):
     }
 
 
-def allowed_recipient_ids(user):
+def allowed_recipient_ids(user, establishment=None):
     """IDs des utilisateurs que `user` a le droit de contacter."""
     if not user or not getattr(user, 'is_authenticated', False):
         return set()
@@ -94,12 +96,16 @@ def allowed_recipient_ids(user):
     # On normalise le rôle de chaque compte (gère les anciennes valeurs
     # 'admin' / 'comptable' stockées en base et les superutilisateurs).
     allowed = set()
-    for other in User.objects.filter(is_active=True).exclude(pk=user.pk).select_related('profile'):
+    others = User.objects.filter(is_active=True).exclude(pk=user.pk).select_related('profile')
+    if establishment is not None:
+        others = others.filter(memberships__establishment=establishment,
+                               memberships__is_active=True).distinct()
+    for other in others:
         if get_role(other) in roles:
             allowed.add(other.pk)
 
     if role == 'enseignant':
-        student_ids = _teacher_student_ids(user)
+        student_ids = _teacher_student_ids(user, establishment)
         allowed |= student_ids and set(
             User.objects.filter(is_active=True, student__id__in=student_ids)
             .values_list('id', flat=True)
@@ -107,13 +113,13 @@ def allowed_recipient_ids(user):
         allowed |= _parent_user_ids(student_ids)
 
     elif role == 'eleve':
-        student = getattr(user, 'student', None)
+        student = get_linked_student(user, establishment)
         allowed |= _student_teacher_ids(student)
         # Le surveillant est déjà inclus par les règles de rôle.
 
     elif role == 'parent':
-        parent = get_linked_parent(user)
-        children = get_parent_students(user)
+        parent = get_linked_parent(user, establishment)
+        children = get_parent_students(user, establishment)
         child_ids = list(children.values_list('id', flat=True))
         for child in children:
             allowed |= _student_teacher_ids(child)
@@ -122,14 +128,14 @@ def allowed_recipient_ids(user):
     return {i for i in allowed if i != user.pk}
 
 
-def allowed_recipients(user):
+def allowed_recipients(user, establishment=None):
     """Queryset ordonné des destinataires autorisés."""
-    return User.objects.filter(id__in=allowed_recipient_ids(user)).order_by(
+    return User.objects.filter(id__in=allowed_recipient_ids(user, establishment)).order_by(
         'last_name', 'first_name', 'username'
     )
 
 
-def can_message(sender, recipient):
+def can_message(sender, recipient, establishment=None):
     if not sender or not recipient or not getattr(recipient, 'pk', None):
         return False
     if sender.pk == recipient.pk:
@@ -139,4 +145,4 @@ def can_message(sender, recipient):
     role = get_role(sender)
     if role == 'directeur' or getattr(sender, 'is_superuser', False):
         return True
-    return recipient.pk in allowed_recipient_ids(sender)
+    return recipient.pk in allowed_recipient_ids(sender, establishment)

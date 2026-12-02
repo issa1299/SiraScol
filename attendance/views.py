@@ -275,12 +275,12 @@ def attendance_classes(request):
         qs = qs.filter(academic_year=year)
     role = get_role(request.user)
     if role == 'enseignant' and not request.user.is_superuser:
-        qs = qs.filter(id__in=get_teacher_classrooms(request.user).values_list('id', flat=True))
+        qs = qs.filter(id__in=get_teacher_classrooms(request.user, getattr(request, 'tenant', None)).values_list('id', flat=True))
     elif role == 'parent':
-        kids = get_parent_students(request.user)
+        kids = get_parent_students(request.user, getattr(request, 'tenant', None))
         qs = qs.filter(id__in=Enrollment.objects.filter(student__in=kids, is_active=True).values_list('classroom_id', flat=True))
     elif role == 'eleve':
-        st = get_linked_student(request.user)
+        st = get_linked_student(request.user, getattr(request, 'tenant', None))
         if st:
             qs = qs.filter(id__in=Enrollment.objects.filter(student=st, is_active=True).values_list('classroom_id', flat=True))
         else:
@@ -305,7 +305,7 @@ def class_attendance(request, classroom_id):
     )
     role = get_role(request.user)
     if role == 'enseignant' and not request.user.is_superuser:
-        if classroom.id not in get_teacher_classrooms(request.user).values_list('id', flat=True):
+        if classroom.id not in get_teacher_classrooms(request.user, getattr(request, 'tenant', None)).values_list('id', flat=True):
             messages.error(request, "Classe hors de vos affectations.")
             return redirect('attendance:classes')
     if role in ('parent', 'eleve') and request.method == 'POST':

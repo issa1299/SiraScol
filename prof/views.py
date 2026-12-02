@@ -36,9 +36,9 @@ DAYS = [(1, 'Lundi'), (2, 'Mardi'), (3, 'Mercredi'), (4, 'Jeudi'), (5, 'Vendredi
 
 
 def _base(request):
-    teacher = get_linked_teacher(request.user)
+    teacher = get_linked_teacher(request.user, getattr(request, 'tenant', None))
     year = get_selected_year(request) or AcademicYear_first()
-    classrooms = get_teacher_classrooms(request.user).select_related(
+    classrooms = get_teacher_classrooms(request.user, getattr(request, 'tenant', None)).select_related(
         'level', 'level__cycle', 'academic_year'
     )
     if year:
@@ -401,7 +401,7 @@ def supports(request):
 @require_POST
 @role_required('enseignant')
 def support_delete(request, pk):
-    obj = get_object_or_404(TeachingMaterial, pk=pk, teacher=get_linked_teacher(request.user))
+    obj = get_object_or_404(TeachingMaterial, pk=pk, teacher=get_linked_teacher(request.user, getattr(request, 'tenant', None)))
     obj.delete()
     messages.success(request, 'Support supprimé.')
     return redirect('prof:supports')
@@ -518,14 +518,14 @@ def messagerie(request):
     unread = qs.filter(recipient=request.user, is_read=False).count()
     return render(request, 'prof/messagerie.html', {
         'conversations': qs[:60], 'unread': unread,
-        'contacts': allowed_recipients(request.user),
+        'contacts': allowed_recipients(request.user, getattr(request, 'tenant', None)),
         'section': 'messages',
     })
 
 
 @role_required('enseignant')
 def rendezvous(request):
-    teacher = get_linked_teacher(request.user)
+    teacher = get_linked_teacher(request.user, getattr(request, 'tenant', None))
     qs = Appointment.objects.all() if teacher is None else Appointment.objects.filter(teacher=teacher)
     qs = qs.select_related('parent', 'student', 'teacher').order_by('-created_at')
 

@@ -111,7 +111,7 @@ def timetable_home(request):
     role = get_role(request.user)
     if role == 'enseignant' and not request.user.is_superuser:
         classrooms = classrooms.filter(
-            id__in=get_teacher_classrooms(request.user).values_list('id', flat=True)
+            id__in=get_teacher_classrooms(request.user, getattr(request, 'tenant', None)).values_list('id', flat=True)
         )
 
     tab = request.GET.get('tab', 'horaires')
