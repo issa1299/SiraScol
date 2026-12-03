@@ -80,8 +80,8 @@ class TenantSocleTests(TestCase):
         self.client.force_login(self.user)
 
     def test_multiple_establishments_with_different_roles(self):
-        Membership.objects.create(user=self.user, establishment=self.e1, role='directeur')
-        Membership.objects.create(user=self.user, establishment=self.e2, role='enseignant')
+        create_membership(self.user, self.e1, 'directeur')
+        create_membership(self.user, self.e2, 'enseignant')
         self.assertEqual(self.user.memberships.count(), 2)
         self.assertEqual(
             set(self.user.memberships.values_list('role', flat=True)),
@@ -94,14 +94,14 @@ class TenantSocleTests(TestCase):
         self.assertIn('Enseignant', html)
 
     def test_duplicate_membership_rejected(self):
-        Membership.objects.create(user=self.user, establishment=self.e1, role='directeur')
+        create_membership(self.user, self.e1, 'directeur')
         with self.assertRaises(IntegrityError):
             with transaction.atomic():
                 Membership.objects.create(user=self.user, establishment=self.e1,
                                           role='secretaire')
 
     def test_choose_allowed_refused_and_suspended(self):
-        Membership.objects.create(user=self.user, establishment=self.e1, role='directeur')
+        create_membership(self.user, self.e1, 'directeur')
         response = self.client.get(reverse('core:tenant_choose', args=[self.e1.pk]))
         self.assertEqual(response.status_code, 302)
         self.assertEqual(self.client.session['active_establishment_id'], self.e1.pk)
@@ -112,7 +112,7 @@ class TenantSocleTests(TestCase):
             self.assertEqual(self.client.session['active_establishment_id'], self.e1.pk)
 
     def test_middleware_requires_tenant_then_allows(self):
-        Membership.objects.create(user=self.user, establishment=self.e1, role='directeur')
+        create_membership(self.user, self.e1, 'directeur')
         response = self.client.get('/')
         self.assertEqual(response.status_code, 302)
         self.assertIn(reverse('core:tenant_select'), response['Location'])
@@ -120,7 +120,7 @@ class TenantSocleTests(TestCase):
         self.assertEqual(self.client.get('/').status_code, 200)
 
     def test_single_membership_auto_redirect(self):
-        Membership.objects.create(user=self.user, establishment=self.e2, role='secretaire')
+        create_membership(self.user, self.e2, 'secretaire')
         response = self.client.get(reverse('core:tenant_select'))
         self.assertEqual(response.status_code, 302)
         self.assertEqual(self.client.session['active_establishment_id'], self.e2.pk)
@@ -434,6 +434,30 @@ class Tenant03aBackfillTests(TestCase):
             obj.refresh_from_db()
             self.assertIsNone(obj.establishment_id)
         self.assertEqual([type(obj).objects.count() for obj in self.models], before)
+
+
+class PrepareLegacyRoleTests(TestCase):
+    def test_command_apply_creates_primary_membership_role(self):
+        school = SchoolSettings.get_solo()
+        school.name = 'Commande Test'
+        school.save()
+        user = User.objects.create_user(username='cmd_user', password='x')
+        user.profile.role = 'secretaire'
+        user.profile.save()
+
+        # Simulation : aucune écriture.
+        call_command('prepare_legacy_establishment')
+        self.assertEqual(Establishment.objects.count(), 0)
+        self.assertEqual(Membership.objects.count(), 0)
+        self.assertEqual(MembershipRole.objects.count(), 0)
+
+        call_command('prepare_legacy_establishment', apply=True)
+        self.assertEqual(Establishment.objects.count(), 1)
+        membership = Membership.objects.get(user=user)
+        self.assertEqual(membership.role, 'secretaire')
+        role = MembershipRole.objects.get(membership=membership)
+        self.assertEqual(role.role, 'secretaire')
+        self.assertTrue(role.is_primary)
 
 
 class PrepareLegacyEstablishmentTests(TestCase):

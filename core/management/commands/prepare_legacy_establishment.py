@@ -13,6 +13,7 @@ from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 from django.utils.text import slugify
 
+from core.membership_roles import create_membership
 from core.models import Establishment, Membership
 from core.models import SchoolSettings
 
@@ -84,7 +85,7 @@ class Command(BaseCommand):
         with transaction.atomic():
             establish.save()
             for user, role in planned:
-                Membership.objects.create(user=user, establishment=establish, role=role)
+                create_membership(user, establish, role)
         self.stdout.write(self.style.SUCCESS(
             f'Établissement historique créé : {establish} — {len(planned)} appartenance(s).'
         ))
