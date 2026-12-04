@@ -31,8 +31,8 @@ class Teacher(models.Model):
         ('autre', 'Autre'),
     ]
 
-    user = models.OneToOneField(
-        User, on_delete=models.CASCADE, related_name='teacher', null=True, blank=True
+    user = models.ForeignKey(
+        User, on_delete=models.CASCADE, related_name='teachers', null=True, blank=True
     )
     establishment = models.ForeignKey(
         Establishment, on_delete=models.SET_NULL, null=True, blank=True,
@@ -78,6 +78,10 @@ class Teacher(models.Model):
         verbose_name = 'Personnel'
         verbose_name_plural = 'Personnel'
         ordering = ['last_name', 'first_name']
+        constraints = [
+            models.UniqueConstraint(fields=['user', 'establishment'],
+                                    name='exam_unique_teacher_user_establishment'),
+        ]
 
     def __str__(self):
         return f"{self.last_name} {self.first_name}"

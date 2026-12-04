@@ -18,7 +18,8 @@ class Student(models.Model):
         ('abandon', 'Abandon'),
     ]
 
-    user = models.OneToOneField(User, on_delete=models.CASCADE, related_name='student', null=True, blank=True)
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='students',
+                             null=True, blank=True)
     establishment = models.ForeignKey(
         Establishment, on_delete=models.SET_NULL, null=True, blank=True,
         related_name='students', db_index=True, verbose_name='Établissement',
@@ -46,6 +47,10 @@ class Student(models.Model):
         verbose_name = 'Élève'
         verbose_name_plural = 'Élèves'
         ordering = ['last_name', 'first_name']
+        constraints = [
+            models.UniqueConstraint(fields=['user', 'establishment'],
+                                    name='exam_unique_student_user_establishment'),
+        ]
 
     def __str__(self):
         return f"{self.last_name} {self.first_name} ({self.matricule})"
@@ -99,7 +104,8 @@ class Parent(models.Model):
         ('autre', 'Autre'),
     ]
 
-    user = models.OneToOneField(User, on_delete=models.CASCADE, related_name='parent_profile', null=True, blank=True)
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='parents',
+                             null=True, blank=True)
     establishment = models.ForeignKey(
         Establishment, on_delete=models.SET_NULL, null=True, blank=True,
         related_name='parents', db_index=True, verbose_name='Établissement',
@@ -117,6 +123,10 @@ class Parent(models.Model):
         verbose_name = 'Parent'
         verbose_name_plural = 'Parents'
         ordering = ['last_name', 'first_name']
+        constraints = [
+            models.UniqueConstraint(fields=['user', 'establishment'],
+                                    name='exam_unique_parent_user_establishment'),
+        ]
 
     def __str__(self):
         return f"{self.last_name} {self.first_name}"

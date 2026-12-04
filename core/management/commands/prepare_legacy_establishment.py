@@ -16,6 +16,8 @@ from django.utils.text import slugify
 from core.membership_roles import create_membership
 from core.models import Establishment, Membership
 from core.models import SchoolSettings
+from students.models import Parent, Student
+from teachers.models import Teacher
 
 
 class Command(BaseCommand):
@@ -59,13 +61,13 @@ class Command(BaseCommand):
             if role not in roles:
                 skipped.append(f'{user.username} (rôle {role or "absent"})')
                 continue
-            if role == 'parent' and not hasattr(user, 'parent_profile'):
+            if role == 'parent' and not Parent.objects.filter(user=user).exists():
                 skipped.append(f'{user.username} (parent sans fiche liée)')
                 continue
-            if role == 'eleve' and not hasattr(user, 'student'):
+            if role == 'eleve' and not Student.objects.filter(user=user).exists():
                 skipped.append(f'{user.username} (élève sans fiche liée)')
                 continue
-            if role == 'enseignant' and not hasattr(user, 'teacher'):
+            if role == 'enseignant' and not Teacher.objects.filter(user=user).exists():
                 skipped.append(f'{user.username} (enseignant sans fiche liée)')
                 continue
             planned.append((user, role))

@@ -12,11 +12,12 @@ from unittest.mock import patch
 
 from django.apps import apps
 from django.core.exceptions import PermissionDenied
-from django.core.management import call_command
+from django.core.management import call_command, CommandError
 from django.db import IntegrityError, transaction
 from django.utils.text import slugify
 
 from core.account_sync import _slug, ensure_user_for_parent
+from core.migration_guards import check_no_duplicate_users
 from core.membership_roles import (
     add_role, backfill_membership_roles, create_membership, roles_for,
     sync_membership_role,
@@ -134,6 +135,92 @@ class TenantSocleTests(TestCase):
         client = Client()
         client.force_login(superuser)
         self.assertEqual(client.get('/').status_code, 200)
+
+
+class TenantProfileConversionTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        cls.a = Establishment.objects.create(code='C-A', slug='conv-a', name='École A', status='actif')
+        cls.b = Establishment.objects.create(code='C-B', slug='conv-b', name='École B', status='actif')
+        cls.user = User.objects.create_user(username='multi_profiles', password='x')
+
+    def _student(self, establishment, suffix=''):
+        return Student.objects.create(
+            user=self.user, establishment=establishment,
+            first_name='Élève' + suffix, last_name='Test', gender='M',
+            enrollment_date='2026-09-01',
+        )
+
+    def _parent(self, establishment):
+        return Parent.objects.create(
+            user=self.user, establishment=establishment,
+            first_name='Parent', last_name='Test', phone='76 00 00 00 77',
+        )
+
+    def test_student_and_parent_same_user_same_establishment(self):
+        student = self._student(self.a)
+        parent = self._parent(self.a)
+        self.assertEqual(student.user_id, parent.user_id)
+        self.assertEqual(student.establishment_id, parent.establishment_id)
+        self.assertEqual(self.user.students.count(), 1)
+        self.assertEqual(self.user.parents.count(), 1)
+
+    def test_teacher_and_parent_same_user_same_establishment(self):
+        parent = self._parent(self.a)
+        teacher = Teacher.objects.create(
+            user=self.user, establishment=self.a, matricule='CONV-T1',
+            first_name='Prof', last_name='Test', gender='M',
+        )
+        self.assertEqual(parent.user_id, teacher.user_id)
+        self.assertEqual(self.user.teachers.count(), 1)
+        self.assertEqual(self.user.parents.count(), 1)
+
+    def test_same_profile_type_in_two_establishments(self):
+        a = self._student(self.a, 'A')
+        b = self._student(self.b, 'B')
+        self.assertEqual(a.user_id, b.user_id)
+        self.assertEqual(self.user.students.count(), 2)
+
+    def test_duplicate_same_type_same_establishment_rejected(self):
+        self._student(self.a)
+        with self.assertRaises(IntegrityError):
+            with transaction.atomic():
+                Student.objects.create(
+                    user=self.user, establishment=self.a,
+                    first_name='Doublon', last_name='Test', gender='F',
+                    enrollment_date='2026-09-01',
+                )
+
+    def test_legacy_associations_preserved(self):
+        student = self._student(self.a)
+        student.refresh_from_db()
+        self.assertEqual(student.user, self.user)
+        self.assertEqual(student.establishment, self.a)
+
+    def test_tenant_helpers_with_multiple_profiles(self):
+        a = self._student(self.a, 'A')
+        b = self._student(self.b, 'B')
+        self.assertEqual(get_linked_student(self.user, self.a).pk, a.pk)
+        self.assertEqual(get_linked_student(self.user, self.b).pk, b.pk)
+        self.assertIsNone(get_linked_student(self.user, Establishment.objects.create(
+            code='C-C', slug='conv-c', name='École C', status='actif'
+        )))
+        with self.assertRaises(PermissionDenied):
+            get_linked_student(self.user)
+
+    def test_cross_establishment_access_refused(self):
+        self._student(self.a)
+        self.assertIsNone(get_linked_student(self.user, self.b))
+        self.assertEqual(set(get_parent_students(self.user, self.a).values_list('id', flat=True)), set())
+        self._parent(self.b)
+        self.assertEqual(set(get_parent_students(self.user, self.a).values_list('id', flat=True)), set())
+
+    def test_rollback_guard_rejects_global_duplicates(self):
+        check_no_duplicate_users(apps, 'students', 'Student')
+        self._student(self.a)
+        self._student(self.b)
+        with self.assertRaises(CommandError):
+            check_no_duplicate_users(apps, 'students', 'Student')
 
 
 class MembershipRolesTests(TestCase):
